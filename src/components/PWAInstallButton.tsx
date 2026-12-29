@@ -4,9 +4,13 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
   variant?: 'sidebar' | 'compact' | 'footer';
+  className?: string;
 }
 
-export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps) {
+export function PWAInstallButton({
+  variant = 'sidebar',
+  className = '',
+}: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
@@ -19,8 +23,11 @@ export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps)
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showGuide]);
 
-  // Only show install control when the app can actually be installed (no tips popup modal)
-  if (isInstalled || (!isInstallable && !isIOS)) {
+  const isAndroid =
+    typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+
+  // Hide on Android and when the app cannot be installed
+  if (isAndroid || isInstalled || (!isInstallable && !isIOS)) {
     return null;
   }
 
@@ -48,7 +55,7 @@ export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps)
         onClick={() => void handleTrigger()}
         aria-label={label}
         title={label}
-        className={buttonClasses}
+        className={`${buttonClasses} ${className}`.trim()}
       >
         {isInstallable ? (
           <Download className="h-3.5 w-3.5 shrink-0 text-[#A52A2A]" aria-hidden="true" />
