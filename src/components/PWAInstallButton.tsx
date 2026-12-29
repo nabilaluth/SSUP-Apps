@@ -44,7 +44,7 @@ export function PWAInstallButton({
   const buttonClasses =
     variant === 'footer'
       ? 'inline-flex items-center gap-1.5 font-medium text-[#48484A] hover:text-[#A52A2A] transition-colors'
-      : 'flex w-full items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-white px-3 py-2 text-xs font-semibold text-[#1D1D1F] shadow-xs hover:bg-black/[0.04] transition-colors';
+      : 'flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-white px-4 text-sm font-semibold text-[#1D1D1F] shadow-xs hover:bg-black/[0.04] transition-colors';
 
   return (
     <>
@@ -56,9 +56,9 @@ export function PWAInstallButton({
         className={`${buttonClasses} ${className}`.trim()}
       >
         {isInstallable ? (
-          <Download className="h-3.5 w-3.5 shrink-0 text-[#A52A2A]" aria-hidden="true" />
+          <Download className="h-4 w-4 shrink-0 text-[#A52A2A]" aria-hidden="true" />
         ) : (
-          <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#A52A2A]" aria-hidden="true" />
+          <Smartphone className="h-4 w-4 shrink-0 text-[#A52A2A]" aria-hidden="true" />
         )}
         <span>{label}</span>
       </button>
