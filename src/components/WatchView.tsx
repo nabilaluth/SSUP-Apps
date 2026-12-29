@@ -17,20 +17,17 @@ import {
   Play,
   Plus,
   Repeat,
-  Settings2,
   ShieldCheck,
   SkipForward,
   Subtitles,
   Trash2,
 } from 'lucide-react';
 import {
-  PLAYBACK_QUALITIES,
   PLAYBACK_RATES,
   SPONSOR_CATEGORY_COLORS,
   SPONSOR_CATEGORY_LABELS,
   SUBTITLE_LANGUAGES,
   type CustomPlaylist,
-  type PlaybackQuality,
   type PlayerPreferences,
   type SponsorCategory,
   type SponsorSegment,
@@ -130,7 +127,7 @@ export function WatchView({
   const [isLinkDragActive, setIsLinkDragActive] = useState(false);
   const [queueItemToRemove, setQueueItemToRemove] = useState<VideoItem | null>(null);
 
-  // Subtitle & quality deliberately excluded from embedUrl dependencies so changing them
+  // Subtitle deliberately excluded from embedUrl dependencies so changing it
   // does NOT reload the iframe from 0:00.
   const embedUrl = useMemo(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
@@ -141,7 +138,6 @@ export function WatchView({
       enableJsApi: true,
       origin,
       subtitleLang: prefsRef.current.subtitleLang,
-      quality: prefsRef.current.playbackQuality,
     });
   }, [video.id, video.startSeconds, preferences.loopVideo]);
 
@@ -163,15 +159,6 @@ export function WatchView({
       if (code !== 'auto') {
         sendPlayerCommand('setOption', ['captions', 'track', { languageCode: code }]);
       }
-    }
-  };
-
-  const applyQualityPreference = (quality: PlaybackQuality) => {
-    if (quality === 'auto') {
-      sendPlayerCommand('setPlaybackQuality', ['default']);
-    } else {
-      sendPlayerCommand('setPlaybackQuality', [quality]);
-      sendPlayerCommand('setPlaybackQualityRange', [quality, quality]);
     }
   };
 
@@ -200,9 +187,6 @@ export function WatchView({
         const p = prefsRef.current;
         if (p.playbackRate !== 1) {
           sendPlayerCommand('setPlaybackRate', [p.playbackRate]);
-        }
-        if (p.playbackQuality !== 'auto') {
-          applyQualityPreference(p.playbackQuality);
         }
         if (p.subtitleLang !== 'off') {
           applySubtitlePreference(p.subtitleLang);
@@ -244,11 +228,6 @@ export function WatchView({
     if (!playerReadyRef.current) return;
     sendPlayerCommand('setPlaybackRate', [preferences.playbackRate]);
   }, [preferences.playbackRate]);
-
-  useEffect(() => {
-    if (!playerReadyRef.current) return;
-    applyQualityPreference(preferences.playbackQuality);
-  }, [preferences.playbackQuality]);
 
   useEffect(() => {
     if (!playerReadyRef.current) return;
@@ -467,13 +446,6 @@ export function WatchView({
     onNotify(code === 'off' ? 'Subtitles turned off.' : `Subtitles set to ${label}.`);
   };
 
-  const handleQualityChange = (quality: PlaybackQuality) => {
-    onUpdatePreferences({ playbackQuality: quality });
-    applyQualityPreference(quality);
-    const label = PLAYBACK_QUALITIES.find((q) => q.id === quality)?.label ?? quality;
-    onNotify(`Preferred resolution set to ${label}.`);
-  };
-
   const handleSpeedChange = (rate: number) => {
     onUpdatePreferences({ playbackRate: rate });
     sendPlayerCommand('setPlaybackRate', [rate]);
@@ -497,7 +469,6 @@ export function WatchView({
       );
       const p = prefsRef.current;
       if (p.playbackRate !== 1) sendPlayerCommand('setPlaybackRate', [p.playbackRate]);
-      if (p.playbackQuality !== 'auto') applyQualityPreference(p.playbackQuality);
       if (p.subtitleLang !== 'off') applySubtitlePreference(p.subtitleLang);
     };
     window.setTimeout(subscribe, 600);
@@ -555,7 +526,7 @@ export function WatchView({
               />
             </div>
 
-            {/* Subtitles / Speed / Resolution / Audio Mode strictly beneath the video */}
+            {/* Subtitles / Speed / Audio Mode strictly beneath the video */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.07] bg-[#FBFBFD] px-4 py-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 {/* Subtitles / CC */}
@@ -603,26 +574,6 @@ export function WatchView({
                     {PLAYBACK_RATES.map((rate) => (
                       <option key={rate} value={rate}>
                         {rate}x
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Resolution */}
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 shadow-xs">
-                  <Settings2 className="h-3.5 w-3.5 text-[#A52A2A]" aria-hidden="true" />
-                  <label htmlFor="video-resolution" className="sr-only">
-                    Video resolution
-                  </label>
-                  <select
-                    id="video-resolution"
-                    value={preferences.playbackQuality}
-                    onChange={(e) => handleQualityChange(e.target.value as PlaybackQuality)}
-                    className="bg-transparent text-xs text-[#1D1D1F] focus:outline-none cursor-pointer"
-                  >
-                    {PLAYBACK_QUALITIES.map((q) => (
-                      <option key={q.id} value={q.id}>
-                        {q.label}
                       </option>
                     ))}
                   </select>
