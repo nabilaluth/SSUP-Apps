@@ -47,6 +47,8 @@ interface MusicPodcastViewProps {
   bookmarks: VideoItem[];
   queue: VideoItem[];
   preferences: PlayerPreferences;
+  isPopupOpen: boolean;
+  onSetPopupOpen: (open: boolean) => void;
   onPlayAudio: (video: VideoItem) => void;
   onSeek: (seconds: number) => void;
   onTogglePlayPause: () => void;
@@ -82,6 +84,8 @@ export function MusicPodcastView({
   bookmarks,
   queue,
   preferences,
+  isPopupOpen,
+  onSetPopupOpen,
   onPlayAudio,
   onSeek,
   onTogglePlayPause,
@@ -98,7 +102,6 @@ export function MusicPodcastView({
   const [filter, setFilter] = useState<'all' | 'music' | 'podcast'>('all');
   const [sortBy, setSortBy] = useState<SortOption>('default');
   const [dragSeek, setDragSeek] = useState<number | null>(null);
-  const [isPopupOpen, setIsPopupOpen] = useState(() => Boolean(currentTrack));
   const [activeTab, setActiveTab] = useState<'lyrics' | 'queue'>('lyrics');
   const [lyricsSourcePref, setLyricsSourcePref] = useState<'auto' | 'youtube'>('auto');
   const [lyricsLang, setLyricsLang] = useState('en');
@@ -145,13 +148,6 @@ export function MusicPodcastView({
       : currentTime
     : 0;
 
-  // Auto-open pop-up whenever a new track is set (e.g. switched from Video Audio Mode)
-  useEffect(() => {
-    if (currentTrack?.id) {
-      setIsPopupOpen(true);
-    }
-  }, [currentTrack?.id]);
-
   useEffect(() => {
     setDragSeek(null);
   }, [spotlight?.id]);
@@ -160,11 +156,11 @@ export function MusicPodcastView({
   useEffect(() => {
     if (!isPopupOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsPopupOpen(false);
+      if (e.key === 'Escape') onSetPopupOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isPopupOpen]);
+  }, [isPopupOpen, onSetPopupOpen]);
 
   // Fetch synced lyrics (LRCLIB) or YouTube subtitles/captions when popup is open
   useEffect(() => {
@@ -245,9 +241,9 @@ export function MusicPodcastView({
     onSeek(seconds);
   };
 
+  // Saat klik audio: putar dulu di mini bar bawah (jangan langsung buka pop-up)
   const handleOpenAudio = (item: VideoItem) => {
     onPlayAudio(item);
-    setIsPopupOpen(true);
   };
 
   return (
@@ -258,7 +254,7 @@ export function MusicPodcastView({
             Music &amp; Podcasts
           </h1>
           <p className="mt-1 text-sm text-[#6E6E73]">
-            Click any track to open the Apple Music–style player with synced lyrics &amp; queue.
+            Click any track to play in the bottom bar. Click the bar to open synced lyrics &amp; queue.
           </p>
         </div>
 
@@ -307,7 +303,7 @@ export function MusicPodcastView({
             {spotlight && !isPopupOpen && (
               <button
                 type="button"
-                onClick={() => setIsPopupOpen(true)}
+                onClick={() => onSetPopupOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#FAF1F1] px-3 py-1.5 text-xs font-semibold text-[#A52A2A] ring-1 ring-[#A52A2A]/30 hover:bg-[#A52A2A] hover:text-white transition-colors"
               >
                 <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -444,7 +440,7 @@ export function MusicPodcastView({
           role="dialog"
           aria-modal="true"
           aria-label={`Now playing: ${spotlight.title}`}
-          onClick={() => setIsPopupOpen(false)}
+          onClick={() => onSetPopupOpen(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md p-4 sm:p-6"
         >
           <div
@@ -453,7 +449,7 @@ export function MusicPodcastView({
           >
             <button
               type="button"
-              onClick={() => setIsPopupOpen(false)}
+              onClick={() => onSetPopupOpen(false)}
               aria-label="Close audio player pop-up"
               className="absolute right-4 top-4 z-10 rounded-full bg-white/80 p-2 text-[#6E6E73] backdrop-blur hover:bg-black/[0.08] hover:text-[#1D1D1F] transition-colors"
             >
@@ -570,7 +566,7 @@ export function MusicPodcastView({
                   </button>
                 </div>
 
-                {/* Volume + Speed + Watch Video */}
+                {/* Volume + Speed */}
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <div className="flex items-center gap-1.5 flex-1">
                     <button
@@ -614,7 +610,7 @@ export function MusicPodcastView({
                   <button
                     type="button"
                     onClick={() => {
-                      setIsPopupOpen(false);
+                      onSetPopupOpen(false);
                       onSwitchToVideo(spotlight);
                     }}
                     className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-black/[0.1] bg-white px-3 py-2 text-xs font-semibold text-[#1D1D1F] hover:border-[#A52A2A] hover:text-[#A52A2A] transition-colors"
@@ -627,7 +623,7 @@ export function MusicPodcastView({
                       type="button"
                       onClick={() => {
                         onStop();
-                        setIsPopupOpen(false);
+                        onSetPopupOpen(false);
                       }}
                       className="inline-flex items-center justify-center gap-1 rounded-xl border border-black/[0.1] bg-white px-3 py-2 text-xs font-semibold text-[#6E6E73] hover:text-[#A52A2A] transition-colors"
                     >
