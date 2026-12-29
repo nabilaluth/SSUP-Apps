@@ -1212,8 +1212,8 @@ export default function App() {
           searchHistory={searchHistory}
           placeholder={
             activeView === 'music'
-              ? 'Search songs, artists, or podcasts with lyrics...'
-              : 'Search YouTube or paste a video / YT / Spotify playlist link...'
+              ? 'Find a track, artist, or podcast...'
+              : 'Search or drop a link...'
           }
           onSearchInputChange={(val) => {
             setSearchInput(val);
