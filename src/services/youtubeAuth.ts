@@ -408,6 +408,10 @@ async function fetchLinkedYouTubeDataUncached(
     throw new Error('UNAUTHORIZED');
   }
 
+  if (!subsRes.ok) console.warn('subscriptions failed:', subsRes.status);
+  if (!likesRes.ok) console.warn('likedVideos failed:', likesRes.status);
+  if (!playlistsRes.ok) console.warn('playlists failed:', playlistsRes.status);
+
   const subscriptions: LinkedYouTubeRecommendations['subscriptions'] = [];
   if (subsRes.ok) {
     const subsJson = await subsRes.json();
@@ -464,22 +468,31 @@ async function fetchLinkedYouTubeDataUncached(
 
   const recommendedVideos: VideoItem[] = [];
   const seenIds = new Set(likedVideos.map((v) => v.id));
-  const topChannels = options?.skipChannelSearch ? [] : subscriptions.slice(0, 3);
+  const topChannels = options?.skipChannelSearch ? [] : subscriptions.slice(0, 6);
 
   if (topChannels.length > 0) {
     const channelUploads = await Promise.allSettled(
       topChannels.map(async (ch) => {
+        // Ubah awalan UC -> UU untuk ambil playlist "Uploads" (1 unit, bukan 100 unit!)
+        const uploadsPlaylistId = ch.channelId.startsWith('UC')
+          ? `UU${ch.channelId.slice(2)}`
+          : null;
+        if (!uploadsPlaylistId) return [] as string[];
+
         const res = await fetch(
-          `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${encodeURIComponent(
-            ch.channelId
-          )}&order=date&type=video&videoDuration=medium&maxResults=4`,
+          `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(
+            uploadsPlaylistId
+          )}&maxResults=4`,
           { headers }
         );
-        if (!res.ok) return [] as string[];
+        if (!res.ok) {
+          console.warn(`playlistItems failed for ${ch.title}:`, res.status);
+          return [] as string[];
+        }
         const data = await res.json();
         const items = Array.isArray(data?.items) ? data.items : [];
         return items
-          .map((i: { id?: { videoId?: string } }) => i?.id?.videoId)
+          .map((i: { contentDetails?: { videoId?: string } }) => i?.contentDetails?.videoId)
           .filter((id: unknown): id is string => typeof id === 'string');
       })
     );
@@ -514,6 +527,8 @@ async function fetchLinkedYouTubeDataUncached(
             recommendedVideos.push(mapped);
           }
         }
+      } else {
+        console.warn('videos details failed:', detailsRes.status);
       }
     }
   }
