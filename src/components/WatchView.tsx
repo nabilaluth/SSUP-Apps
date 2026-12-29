@@ -108,6 +108,9 @@ export function WatchView({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const lastSkippedUuidRef = useRef<string | null>(null);
   const playerReadyRef = useRef(false);
+  const hasEndedRef = useRef(false);
+  const prefsRef = useRef(preferences);
+  prefsRef.current = preferences;
 
   const [segments, setSegments] = useState<SponsorSegment[]>([]);
   const [loadingSegments, setLoadingSegments] = useState(false);
@@ -127,6 +130,8 @@ export function WatchView({
   const [isLinkDragActive, setIsLinkDragActive] = useState(false);
   const [queueItemToRemove, setQueueItemToRemove] = useState<VideoItem | null>(null);
 
+  // Subtitle & quality deliberately excluded from embedUrl dependencies so changing them
+  // does NOT reload the iframe from 0:00.
   const embedUrl = useMemo(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
     return buildNoCookieEmbedUrl(video.id, {
@@ -135,16 +140,10 @@ export function WatchView({
       startSeconds: video.startSeconds ?? 0,
       enableJsApi: true,
       origin,
-      subtitleLang: preferences.subtitleLang,
-      quality: preferences.playbackQuality,
+      subtitleLang: prefsRef.current.subtitleLang,
+      quality: prefsRef.current.playbackQuality,
     });
-  }, [
-    video.id,
-    video.startSeconds,
-    preferences.loopVideo,
-    preferences.subtitleLang,
-    preferences.playbackQuality,
-  ]);
+  }, [video.id, video.startSeconds, preferences.loopVideo]);
 
   const sendPlayerCommand = (func: string, args: unknown[] = []) => {
     const win = iframeRef.current?.contentWindow;
@@ -155,6 +154,27 @@ export function WatchView({
     );
   };
 
+  const applySubtitlePreference = (code: string) => {
+    if (code === 'off') {
+      sendPlayerCommand('unloadModule', ['captions']);
+      sendPlayerCommand('setOption', ['captions', 'track', {}]);
+    } else {
+      sendPlayerCommand('loadModule', ['captions']);
+      if (code !== 'auto') {
+        sendPlayerCommand('setOption', ['captions', 'track', { languageCode: code }]);
+      }
+    }
+  };
+
+  const applyQualityPreference = (quality: PlaybackQuality) => {
+    if (quality === 'auto') {
+      sendPlayerCommand('setPlaybackQuality', ['default']);
+    } else {
+      sendPlayerCommand('setPlaybackQuality', [quality]);
+      sendPlayerCommand('setPlaybackQualityRange', [quality, quality]);
+    }
+  };
+
   useEffect(() => {
     const initial = video.startSeconds ?? 0;
     setCurrentTime(initial);
@@ -162,6 +182,7 @@ export function WatchView({
     setSkippedNotice(null);
     lastSkippedUuidRef.current = null;
     playerReadyRef.current = false;
+    hasEndedRef.current = false;
     setIsPausedHint(false);
 
     const handleMessage = (event: MessageEvent) => {
@@ -176,21 +197,15 @@ export function WatchView({
 
       if (payload.event === 'onReady' || payload.event === 'initialDelivery') {
         playerReadyRef.current = true;
-        if (preferences.playbackRate !== 1) {
-          sendPlayerCommand('setPlaybackRate', [preferences.playbackRate]);
+        const p = prefsRef.current;
+        if (p.playbackRate !== 1) {
+          sendPlayerCommand('setPlaybackRate', [p.playbackRate]);
         }
-        if (preferences.playbackQuality !== 'auto') {
-          sendPlayerCommand('setPlaybackQuality', [preferences.playbackQuality]);
+        if (p.playbackQuality !== 'auto') {
+          applyQualityPreference(p.playbackQuality);
         }
-        if (preferences.subtitleLang !== 'off') {
-          sendPlayerCommand('loadModule', ['captions']);
-          if (preferences.subtitleLang !== 'auto') {
-            sendPlayerCommand('setOption', [
-              'captions',
-              'track',
-              { languageCode: preferences.subtitleLang },
-            ]);
-          }
+        if (p.subtitleLang !== 'off') {
+          applySubtitlePreference(p.subtitleLang);
         }
       }
 
@@ -202,11 +217,19 @@ export function WatchView({
           onTimeChange?.(info.currentTime);
         }
         if (typeof info.playerState === 'number') {
-          if (info.playerState === 0 && preferences.autoplayNext && !preferences.loopVideo && queue.length > 0) {
-            onPlayNext();
+          if (info.playerState === 0) {
+            if (
+              !hasEndedRef.current &&
+              prefsRef.current.autoplayNext &&
+              !prefsRef.current.loopVideo
+            ) {
+              hasEndedRef.current = true;
+              onPlayNext();
+            }
           } else if (info.playerState === 2) {
             setIsPausedHint(true);
           } else if (info.playerState === 1) {
+            hasEndedRef.current = false;
             setIsPausedHint(false);
           }
         }
@@ -215,17 +238,7 @@ export function WatchView({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [
-    video.id,
-    preferences.autoplayNext,
-    preferences.loopVideo,
-    preferences.playbackRate,
-    preferences.playbackQuality,
-    preferences.subtitleLang,
-    queue.length,
-    onPlayNext,
-    onTimeChange,
-  ]);
+  }, [video.id, video.startSeconds, onPlayNext, onTimeChange]);
 
   useEffect(() => {
     if (!playerReadyRef.current) return;
@@ -234,31 +247,12 @@ export function WatchView({
 
   useEffect(() => {
     if (!playerReadyRef.current) return;
-    if (preferences.playbackQuality === 'auto') {
-      sendPlayerCommand('setPlaybackQuality', ['default']);
-    } else {
-      sendPlayerCommand('setPlaybackQuality', [preferences.playbackQuality]);
-      sendPlayerCommand('setPlaybackQualityRange', [
-        preferences.playbackQuality,
-        preferences.playbackQuality,
-      ]);
-    }
+    applyQualityPreference(preferences.playbackQuality);
   }, [preferences.playbackQuality]);
 
   useEffect(() => {
     if (!playerReadyRef.current) return;
-    if (preferences.subtitleLang === 'off') {
-      sendPlayerCommand('unloadModule', ['captions']);
-    } else {
-      sendPlayerCommand('loadModule', ['captions']);
-      if (preferences.subtitleLang !== 'auto') {
-        sendPlayerCommand('setOption', [
-          'captions',
-          'track',
-          { languageCode: preferences.subtitleLang },
-        ]);
-      }
-    }
+    applySubtitlePreference(preferences.subtitleLang);
   }, [preferences.subtitleLang]);
 
   useEffect(() => {
@@ -336,11 +330,12 @@ export function WatchView({
         e.preventDefault();
         const nextSub = preferences.subtitleLang === 'off' ? 'auto' : 'off';
         onUpdatePreferences({ subtitleLang: nextSub });
+        applySubtitlePreference(nextSub);
         onNotify(nextSub === 'off' ? 'Subtitles turned off.' : 'Subtitles enabled.');
       } else if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
         onUpdatePreferences({ theaterMode: !preferences.theaterMode });
-      } else if ((e.key === 'n' || e.key === 'N') && queue.length > 0) {
+      } else if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         onPlayNext();
       }
@@ -353,7 +348,6 @@ export function WatchView({
     isMutedHint,
     preferences.subtitleLang,
     preferences.theaterMode,
-    queue.length,
     onPlayNext,
     onUpdatePreferences,
     onNotify,
@@ -468,18 +462,21 @@ export function WatchView({
 
   const handleSubtitleChange = (code: string) => {
     onUpdatePreferences({ subtitleLang: code });
+    applySubtitlePreference(code);
     const label = SUBTITLE_LANGUAGES.find((s) => s.code === code)?.label ?? code;
     onNotify(code === 'off' ? 'Subtitles turned off.' : `Subtitles set to ${label}.`);
   };
 
   const handleQualityChange = (quality: PlaybackQuality) => {
     onUpdatePreferences({ playbackQuality: quality });
+    applyQualityPreference(quality);
     const label = PLAYBACK_QUALITIES.find((q) => q.id === quality)?.label ?? quality;
     onNotify(`Preferred resolution set to ${label}.`);
   };
 
   const handleSpeedChange = (rate: number) => {
     onUpdatePreferences({ playbackRate: rate });
+    sendPlayerCommand('setPlaybackRate', [rate]);
     onNotify(`Playback speed set to ${rate}x.`);
   };
 
@@ -493,12 +490,18 @@ export function WatchView({
   };
 
   const handleIframeLoad = () => {
-    window.setTimeout(() => {
+    const subscribe = () => {
       iframeRef.current?.contentWindow?.postMessage(
         JSON.stringify({ event: 'listening', id: video.id }),
         'https://www.youtube-nocookie.com'
       );
-    }, 800);
+      const p = prefsRef.current;
+      if (p.playbackRate !== 1) sendPlayerCommand('setPlaybackRate', [p.playbackRate]);
+      if (p.playbackQuality !== 'auto') applyQualityPreference(p.playbackQuality);
+      if (p.subtitleLang !== 'off') applySubtitlePreference(p.subtitleLang);
+    };
+    window.setTimeout(subscribe, 600);
+    window.setTimeout(subscribe, 1600);
   };
 
   const isUsingQueue = queue.length > 0;
@@ -542,7 +545,7 @@ export function WatchView({
             <div className="relative aspect-video w-full bg-black">
               <iframe
                 ref={iframeRef}
-                key={`${video.id}-${preferences.loopVideo ? 'loop' : 'once'}-${video.startSeconds ?? 0}-${preferences.subtitleLang}-${preferences.playbackQuality}`}
+                key={`${video.id}-${preferences.loopVideo ? 'loop' : 'once'}-${video.startSeconds ?? 0}`}
                 src={embedUrl}
                 title={video.title}
                 onLoad={handleIframeLoad}
@@ -552,7 +555,7 @@ export function WatchView({
               />
             </div>
 
-            {/* Subtitles / Speed / Resolution strictly beneath the video */}
+            {/* Subtitles / Speed / Resolution / Audio Mode strictly beneath the video */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.07] bg-[#FBFBFD] px-4 py-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 {/* Subtitles / CC */}
@@ -626,7 +629,15 @@ export function WatchView({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onSwitchToAudio(video, currentTime)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-xs font-medium text-[#48484A] hover:bg-[#F5F5F7] hover:text-[#1D1D1F] transition-colors"
+                >
+                  <Headphones className="h-3.5 w-3.5 text-[#A52A2A]" aria-hidden="true" />
+                  <span>Audio Mode</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => onUpdatePreferences({ loopVideo: !preferences.loopVideo })}
@@ -740,15 +751,6 @@ export function WatchView({
                 <ListPlus className="h-4 w-4" aria-hidden="true" />
               )}
               <span>{queue.some((q) => q.id === video.id) ? 'Queued' : 'Queue'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSwitchToAudio(video, currentTime)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-3.5 py-2 text-sm font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] transition-colors"
-            >
-              <Headphones className="h-4 w-4" aria-hidden="true" />
-              <span>Audio Mode</span>
             </button>
 
             <div className="relative">
