@@ -76,13 +76,31 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 
+const ACTIVE_VIEW_STORAGE_KEY = 'ssup_active_view';
+const CURRENT_VIDEO_STORAGE_KEY = 'ssup_current_video';
+
 export default function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const videoTimeRef = useRef<number>(0);
   const audioTimeRef = useRef<number>(0);
   const libraryPoolRef = useRef<VideoItem[]>([]);
 
-  const [activeView, setActiveView] = useState<ActiveView>('home');
+  const [activeView, setActiveView] = useState<ActiveView>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlView = params.get('view') as ActiveView | null;
+      const urlVideoId = params.get('v');
+      if (urlVideoId) return 'watch';
+      if (urlView && ['home', 'music', 'queue', 'library', 'history', 'watch'].includes(urlView)) {
+        return urlView;
+      }
+      const saved = sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY) as ActiveView | null;
+      return saved || 'home';
+    } catch {
+      return 'home';
+    }
+  });
+
   const [playbackOrigin, setPlaybackOrigin] = useState<'home' | 'library' | 'music'>('home');
   const [selectedCategory, setSelectedCategory] = useState<VideoCategory>('All');
   const [homeSort, setHomeSort] = useState<SortOption>('default');
@@ -105,7 +123,30 @@ export default function App() {
   const [isLoadingFeed, setIsLoadingFeed] = useState(false);
   const [searchHistory, setSearchHistory] = useState<string[]>(() => loadSearchHistory());
 
-  const [currentVideo, setCurrentVideo] = useState<VideoItem | null>(null);
+  const [currentVideo, setCurrentVideo] = useState<VideoItem | null>(() => {
+    try {
+      const raw = sessionStorage.getItem(CURRENT_VIDEO_STORAGE_KEY);
+      const savedVideo = raw ? (JSON.parse(raw) as VideoItem) : null;
+      const urlVideoId = new URLSearchParams(window.location.search).get('v');
+      if (urlVideoId) {
+        if (savedVideo?.id === urlVideoId) return savedVideo;
+        return {
+          id: urlVideoId,
+          title: `YouTube Video (${urlVideoId})`,
+          channel: 'YouTube',
+          duration: 'HD',
+          category: 'Documentaries',
+          mediaFormat: 'video',
+          thumbnail: `https://i.ytimg.com/vi/${urlVideoId}/mqdefault.jpg`,
+          source: 'search',
+        };
+      }
+      return savedVideo;
+    } catch {
+      return null;
+    }
+  });
+
   const [audioTrack, setAudioTrack] = useState<VideoItem | null>(null);
   const [isAudioPopupOpen, setIsAudioPopupOpen] = useState(false);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
@@ -156,6 +197,50 @@ export default function App() {
   useEffect(() => savePlaylists(playlists), [playlists]);
   useEffect(() => savePreferences(preferences), [preferences]);
   useEffect(() => saveSearchHistory(searchHistory), [searchHistory]);
+
+  // Persist activeView & currentVideo in sessionStorage + sync browser URL
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ACTIVE_VIEW_STORAGE_KEY, activeView);
+    } catch {
+      // Abaikan jika sessionStorage tidak tersedia
+    }
+  }, [activeView]);
+
+  useEffect(() => {
+    try {
+      if (currentVideo) {
+        sessionStorage.setItem(CURRENT_VIDEO_STORAGE_KEY, JSON.stringify(currentVideo));
+      } else {
+        sessionStorage.removeItem(CURRENT_VIDEO_STORAGE_KEY);
+      }
+    } catch {
+      // Abaikan jika sessionStorage tidak tersedia
+    }
+  }, [currentVideo]);
+
+  useEffect(() => {
+    if (activeView === 'watch' && !currentVideo) {
+      setActiveView('home');
+      return;
+    }
+    try {
+      const url = new URL(window.location.href);
+      if (activeView === 'watch' && currentVideo) {
+        url.searchParams.delete('view');
+        url.searchParams.set('v', currentVideo.id);
+      } else if (activeView === 'home') {
+        url.searchParams.delete('v');
+        url.searchParams.delete('view');
+      } else {
+        url.searchParams.delete('v');
+        url.searchParams.set('view', activeView);
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Abaikan
+    }
+  }, [activeView, currentVideo]);
 
   const recordSearchHistory = useCallback((rawTerm: string) => {
     const cleaned = rawTerm.trim();
@@ -1533,4 +1618,258 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleNavigate('music')}
-                          className="text-xs font-semibold text-[#A52A
+                          className="text-xs font-semibold text-[#A52A2A] hover:underline"
+                        >
+                          Open Hub
+                        </button>
+                      }
+                    >
+                      {[...MUSIC_ITEMS, ...PODCAST_ITEMS].map((item) => (
+                        <article
+                          key={item.id}
+                          className="group w-[180px] sm:w-[204px] shrink-0 snap-start space-y-2"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handlePlayAudio(item)}
+                            aria-label={`Play audio ${item.title}`}
+                            className="relative aspect-square w-full overflow-hidden rounded-xl border border-black/[0.07] bg-[#F5F5F7] shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A]"
+                          >
+                            <img
+                              src={getSafeThumbnailUrl(item.coverArt || item.thumbnail)}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#A52A2A] text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100"
+                            >
+                              <Play className="h-4 w-4 fill-current ml-0.5" />
+                            </span>
+                          </button>
+                          <div className="min-w-0 px-0.5">
+                            <h3 className="line-clamp-1 text-sm font-semibold text-[#1D1D1F] group-hover:text-[#A52A2A] transition-colors">
+                              {item.title}
+                            </h3>
+                            <p className="truncate text-xs text-[#6E6E73]">
+                              {item.channel} · <span className="tabular-nums">{item.duration}</span>
+                            </p>
+                          </div>
+                        </article>
+                      ))}
+                    </ContentCarousel>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {activeView === 'music' && (
+            <MusicPodcastView
+              isPopupOpen={isAudioPopupOpen}
+              onSetPopupOpen={setIsAudioPopupOpen}
+              items={audioCatalog}
+              linkedAudioItems={linkedAudioItems}
+              currentTrack={audioTrack}
+              isPlaying={isAudioPlaying}
+              isMuted={isAudioMuted}
+              currentTime={audioCurrentTime}
+              duration={audioDuration}
+              bookmarks={bookmarks}
+              queue={queue}
+              preferences={preferences}
+              musicSearchQuery={musicSearchQuery}
+              musicSearchResults={musicSearchResults}
+              isMusicSearching={isMusicSearching}
+              musicSearchError={musicSearchError}
+              onMusicSearch={(query, type) => void executeMusicSearch(query, type)}
+              onClearMusicSearch={handleClearMusicSearch}
+              onClearSearchInput={() => setSearchInput('')}
+              onPlayAudio={handlePlayAudio}
+              onSeek={handleSeekAudio}
+              onTogglePlayPause={() => setIsAudioPlaying((prev) => !prev)}
+              onToggleMute={() => setIsAudioMuted((prev) => !prev)}
+              onVolumeChange={handleVolumeChange}
+              onStop={() => {
+                setIsAudioPlaying(false);
+                audioTimeRef.current = 0;
+                setAudioCurrentTime(0);
+              }}
+              onPlayPrev={() => stepAudioTrack('prev')}
+              onPlayNext={() => stepAudioTrack('next')}
+              onSwitchToVideo={handleSwitchAudioToVideo}
+              onToggleSave={handleToggleSave}
+              onAddToQueue={handleAddToQueue}
+              onUpdatePreferences={handleUpdatePreferences}
+            />
+          )}
+
+          {activeView === 'watch' && currentVideo && (
+            <WatchView
+              video={currentVideo}
+              queue={queue}
+              recommendedVideos={[...(linkedData?.recommendedVideos ?? []), ...CURATED_VIDEOS]}
+              playlists={playlists}
+              preferences={preferences}
+              isSaved={bookmarks.some((b) => b.id === currentVideo.id)}
+              onBack={() => handleNavigate('home')}
+              onPlayVideo={handlePlayVideo}
+              onSwitchToAudio={handleSwitchVideoToAudio}
+              onTimeChange={(sec) => {
+                videoTimeRef.current = sec;
+              }}
+              onPlayNext={handlePlayNext}
+              onToggleSave={handleToggleSave}
+              onAddToQueue={handleAddToQueue}
+              onAddBatchToQueue={handleAddBatchToQueue}
+              onCreatePlaylistWithVideos={handleCreatePlaylistWithVideos}
+              onReorderQueue={handleMoveQueueItem}
+              onRemoveFromQueue={handleRemoveFromQueue}
+              onAddToPlaylist={handleAddToPlaylist}
+              onCreatePlaylist={handleCreatePlaylist}
+              onUpdatePreferences={handleUpdatePreferences}
+              onOpenShortcuts={() => setIsShortcutsOpen(true)}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeView === 'queue' && (
+            <QueueView
+              queue={queue}
+              onPlayVideo={handlePlayVideo}
+              onMoveItem={handleMoveQueueItem}
+              onRemoveItem={handleRemoveFromQueue}
+              onClearQueue={handleClearQueue}
+              onOpenBatchModal={() => setIsBatchModalOpen(true)}
+              onBrowse={() => handleNavigate('home')}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeView === 'library' && (
+            <LibraryView
+              bookmarks={bookmarks}
+              queue={queue}
+              playlists={playlists}
+              initialTab={selectedLibraryTab}
+              initialPlaylistId={selectedPlaylistId}
+              onPlayVideo={handlePlayVideo}
+              onPlayAudio={handlePlayAudio}
+              onPlayCollection={handlePlayCollection}
+              onToggleSave={handleToggleSave}
+              onRemoveBookmarksBatch={handleRemoveBookmarksBatch}
+              onAddBookmarksBatch={handleAddBookmarksBatch}
+              onAddToQueue={handleAddToQueue}
+              onCreatePlaylist={handleCreatePlaylist}
+              onCreatePlaylistWithVideos={handleCreatePlaylistWithVideos}
+              onDeletePlaylist={handleDeletePlaylist}
+              onRemoveFromPlaylist={handleRemoveFromPlaylist}
+              onRemoveFromPlaylistBatch={handleRemoveFromPlaylistBatch}
+              onAddToPlaylist={handleAddToPlaylist}
+              onAddToPlaylistBatch={handleAddToPlaylistBatch}
+              onNotify={showToast}
+              onBrowse={() => handleNavigate('home')}
+              linkedPlaylists={linkedData?.playlists ?? []}
+              importingPlaylistId={importingPlaylistId}
+              onImportLinkedPlaylist={(pl) => void handleImportLinkedPlaylist(pl)}
+            />
+          )}
+
+          {activeView === 'history' && (
+            <HistoryView
+              history={history}
+              onPlayVideo={handlePlayVideo}
+              onRemoveItem={handleRemoveHistoryItem}
+              onClearHistory={handleClearHistory}
+              onBrowse={() => handleNavigate('home')}
+            />
+          )}
+        </main>
+
+        <footer className="border-t border-black/[0.07] bg-white/80 px-4 py-5 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 text-xs text-[#6E6E73]">
+            <p className="flex flex-wrap items-center gap-1.5">
+              <Heart className="h-3.5 w-3.5 fill-[#A52A2A] text-[#A52A2A]" aria-hidden="true" />
+              <span className="font-brand text-sm font-extrabold text-[#1D1D1F]">ssup</span>
+              <span>· made with love to hit play your way · © 2026 nabilaluth</span>
+            </p>
+            <PWAInstallButton variant="footer" />
+          </div>
+        </footer>
+      </div>
+
+      {hasMiniDock && audioTrack && (
+        <MiniAudioPlayer
+          track={audioTrack}
+          isPlaying={isAudioPlaying}
+          isMuted={isAudioMuted}
+          preferences={preferences}
+          currentTime={audioCurrentTime}
+          duration={audioDuration}
+          seekRequest={audioSeekRequest}
+          onProgress={handleAudioProgress}
+          onSeek={handleSeekAudio}
+          onTogglePlayPause={() => setIsAudioPlaying((prev) => !prev)}
+          onStop={() => {
+            setIsAudioPlaying(false);
+            audioTimeRef.current = 0;
+            setAudioCurrentTime(0);
+          }}
+          onToggleMute={() => setIsAudioMuted((prev) => !prev)}
+          onVolumeChange={handleVolumeChange}
+          onPrev={() => stepAudioTrack('prev')}
+          onNext={() => stepAudioTrack('next')}
+          onOpenFullAudio={() => {
+            handleNavigate('music');
+            setIsAudioPopupOpen(true);
+          }}
+          onOpenVideo={() => handleSwitchAudioToVideo(audioTrack)}
+          onClose={() => {
+            setIsAudioPopupOpen(false);
+            setIsAudioPlaying(false);
+            setAudioTrack(null);
+            audioTimeRef.current = 0;
+            setAudioCurrentTime(0);
+            setAudioDuration(0);
+          }}
+          onStateChange={setIsAudioPlaying}
+        />
+      )}
+
+      <BatchQueueModal
+        isOpen={isBatchModalOpen}
+        onClose={() => setIsBatchModalOpen(false)}
+        onAddBatchToQueue={handleAddBatchToQueue}
+        onImportedPlaylists={(imported) => {
+          for (const pl of imported) {
+            handleCreatePlaylistWithVideos(pl.title, pl.videos);
+          }
+        }}
+      />
+
+      <ConnectAccountModal
+        isOpen={isConnectModalOpen}
+        isLoading={isAuthLoading}
+        onClose={() => setIsConnectModalOpen(false)}
+        onConnect={() => void handleConnectYouTube()}
+      />
+
+      <ShortcutsModal isOpen={isShortcutsOpen} onClose={() => setIsShortcutsOpen(false)} />
+
+      <OfflineIndicator hasMiniDock={hasMiniDock} />
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed right-5 z-50 rounded-xl border border-black/[0.08] bg-[#1D1D1F]/95 px-4 py-2.5 text-sm font-medium text-white shadow-xl backdrop-blur-md ${
+            hasMiniDock ? 'bottom-20' : 'bottom-5'
+          }`}
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
