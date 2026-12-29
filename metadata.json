@@ -1,0 +1,6 @@
+{
+  "name": "LayarBebas",
+  "description": "Ad-free YouTube cinema, Apple Music–style audio and podcast player with batch link queueing, linked YouTube recommendations, SponsorBlock auto-skip, and zero Shorts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
