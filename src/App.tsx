@@ -1699,8 +1699,18 @@ export default function App() {
               <span className="font-brand text-sm font-extrabold text-[#1D1D1F]">ssup</span>
               <span>· made with love to hit play your way · © 2026 nabilaluth</span>
             </p>
-            <div className="flex flex-wrap items-center gap-4">
-              <PWAInstallButton variant="footer" />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsBatchModalOpen(true)}
+                className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-black/[0.12] bg-white px-3.5 text-xs font-semibold text-[#1D1D1F] hover:border-[#A52A2A] hover:text-[#A52A2A] transition-colors"
+              >
+                Add Links
+              </button>
+              <PWAInstallButton
+                variant="footer"
+                className="h-9 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap"
+              />
             </div>
           </div>
         </footer>
