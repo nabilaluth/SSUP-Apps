@@ -70,8 +70,10 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const videoTimeRef = useRef<number>(0);
   const audioTimeRef = useRef<number>(0);
+  const libraryPoolRef = useRef<VideoItem[]>([]);
 
   const [activeView, setActiveView] = useState<ActiveView>('home');
+  const [playbackOrigin, setPlaybackOrigin] = useState<'home' | 'library' | 'music'>('home');
   const [selectedCategory, setSelectedCategory] = useState<VideoCategory>('All');
   const [homeSort, setHomeSort] = useState<SortOption>('default');
   const [searchInput, setSearchInput] = useState('');
@@ -265,10 +267,22 @@ export default function App() {
   }, []);
 
   const handlePlayVideo = useCallback(
-    (video: VideoItem) => {
+    (video: VideoItem, origin?: 'home' | 'library' | 'music') => {
       if (isShortVideo(video)) {
         showToast('YouTube Shorts are blocked in ssup.');
         return;
+      }
+      if (origin) {
+        setPlaybackOrigin(origin);
+      } else if (activeView === 'library') {
+        setPlaybackOrigin('library');
+        if (libraryPoolRef.current.length === 0) {
+          libraryPoolRef.current = bookmarks;
+        }
+      } else if (activeView === 'home') {
+        setPlaybackOrigin('home');
+      } else if (activeView === 'music') {
+        setPlaybackOrigin('music');
       }
       videoTimeRef.current = video.startSeconds ?? 0;
       setIsAudioPlaying(false);
@@ -278,7 +292,7 @@ export default function App() {
       recordHistory(video);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [recordHistory, showToast]
+    [activeView, bookmarks, recordHistory, showToast]
   );
 
   const handlePlayAudio = useCallback(
@@ -346,7 +360,7 @@ export default function App() {
   const handleSwitchAudioToVideo = useCallback(
     (video: VideoItem) => {
       const exactSeconds = Math.max(0, Math.floor(audioTimeRef.current || audioCurrentTime || 0));
-      handlePlayVideo({ ...video, startSeconds: exactSeconds });
+      handlePlayVideo({ ...video, startSeconds: exactSeconds }, 'music');
     },
     [audioCurrentTime, handlePlayVideo]
   );
@@ -391,13 +405,15 @@ export default function App() {
         showToast('No playable videos in this folder.');
         return;
       }
+      libraryPoolRef.current = clean;
+      setPlaybackOrigin('library');
       const ordered = shuffle
         ? [...clean].sort(() => Math.random() - 0.5)
         : [...clean];
       const [first, ...rest] = ordered;
       setPreferences((prev) => ({ ...prev, shuffleQueue: shuffle }));
       setQueue(rest);
-      handlePlayVideo(first);
+      handlePlayVideo(first, 'library');
       showToast(
         shuffle
           ? `Shuffling ${clean.length} item(s).`
@@ -459,21 +475,70 @@ export default function App() {
   }, [showToast]);
 
   const handlePlayNext = useCallback(() => {
-    setQueue((prev) => {
-      if (prev.length === 0) return prev;
-      const candidatePool = prev.filter((item) => item.id !== currentVideo?.id);
-      if (candidatePool.length === 0) return prev;
-      const nextVideo = preferences.shuffleQueue
-        ? candidatePool[Math.floor(Math.random() * candidatePool.length)]
-        : candidatePool[0];
-      const remaining = prev.filter((item) => item.id !== nextVideo.id);
-      window.setTimeout(() => {
+    // 1. Jika masih ada isi di Queue, selalu ambil dari Queue dulu
+    if (queue.length > 0) {
+      const candidatePool = queue.filter((item) => item.id !== currentVideo?.id);
+      if (candidatePool.length > 0) {
+        const nextVideo = preferences.shuffleQueue
+          ? candidatePool[Math.floor(Math.random() * candidatePool.length)]
+          : candidatePool[0];
+        setQueue((prev) => prev.filter((item) => item.id !== nextVideo.id));
         setCurrentVideo(nextVideo);
         recordHistory(nextVideo);
-      }, 0);
-      return remaining;
-    });
-  }, [currentVideo?.id, preferences.shuffleQueue, recordHistory]);
+        return;
+      }
+    }
+
+    // 2. Jika Queue sudah habis, tentukan berdasarkan mode asal (Library vs Home)
+    if (playbackOrigin === 'library') {
+      const pool =
+        libraryPoolRef.current.length > 0
+          ? libraryPoolRef.current
+          : bookmarks.length > 0
+          ? bookmarks
+          : CURATED_VIDEOS;
+
+      // Utamakan video/lagu lain dengan kategori atau channel yang sama (related random)
+      const related = pool.filter(
+        (item) =>
+          item.id !== currentVideo?.id &&
+          (item.category === currentVideo?.category || item.channel === currentVideo?.channel)
+      );
+      const fallback = pool.filter((item) => item.id !== currentVideo?.id);
+      const pickPool = related.length > 0 ? related : fallback.length > 0 ? fallback : pool;
+      const nextVideo = pickPool[Math.floor(Math.random() * pickPool.length)];
+      if (nextVideo) {
+        setCurrentVideo(nextVideo);
+        recordHistory(nextVideo);
+      }
+      return;
+    }
+
+    // 3. Mode Home (atau default): next random dari feed Home / curated
+    const homePool = [
+      ...(feedByCategory[selectedCategory] ?? []),
+      ...(linkedData?.recommendedVideos ?? []),
+      ...CURATED_VIDEOS,
+    ].filter((item) => !isShortVideo(item) && item.id !== currentVideo?.id);
+
+    if (homePool.length > 0) {
+      const nextVideo = homePool[Math.floor(Math.random() * homePool.length)];
+      setCurrentVideo(nextVideo);
+      recordHistory(nextVideo);
+    }
+  }, [
+    bookmarks,
+    currentVideo?.category,
+    currentVideo?.channel,
+    currentVideo?.id,
+    feedByCategory,
+    linkedData?.recommendedVideos,
+    playbackOrigin,
+    preferences.shuffleQueue,
+    queue,
+    recordHistory,
+    selectedCategory,
+  ]);
 
   const linkedAudioItems = useMemo(() => {
     if (!linkedData) return [];
