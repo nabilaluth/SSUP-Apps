@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, Copy, ListPlus, ListVideo, Play, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  GripVertical,
+  ListPlus,
+  ListVideo,
+  Play,
+  Trash2,
+} from 'lucide-react';
 import type { VideoItem } from '../types/video';
 import { ConfirmDialog } from './ConfirmDialog';
 import { VideoThumbnail } from './VideoThumbnail';
@@ -30,6 +39,8 @@ export function QueueView({
   onNotify,
 }: QueueViewProps) {
   const [confirmState, setConfirmState] = useState<QueueConfirmState | null>(null);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const handleConfirm = () => {
     if (!confirmState) return;
@@ -57,7 +68,7 @@ export function QueueView({
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#1D1D1F] sm:text-3xl">Queue</h1>
           <p className="mt-1 text-sm text-[#6E6E73]">
-            Paste individual YouTube links or import full YouTube &amp; Spotify playlists to play continuously without Shorts.
+            Drag rows to reorder, paste YouTube links, or import full YouTube &amp; Spotify playlists.
           </p>
         </div>
 
@@ -126,70 +137,108 @@ export function QueueView({
           </div>
         </div>
       ) : (
-        <ol className="mt-6 divide-y divide-black/[0.07]">
-          {queue.map((video, idx) => (
-            <li
-              key={video.id}
-              className="group flex flex-col gap-4 py-4 sm:flex-row sm:items-center"
-            >
-              <span className="hidden w-6 shrink-0 font-mono text-sm tabular-nums text-[#86868B] sm:block">
-                {idx + 1}
-              </span>
-
-              <button
-                type="button"
-                onClick={() => onPlayVideo(video)}
-                className="w-full shrink-0 sm:w-44 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A] rounded-xl"
-                aria-label={`Play ${video.title}`}
+        <ol className="mt-6 space-y-2">
+          {queue.map((video, idx) => {
+            const isDragging = dragIndex === idx;
+            const isDragOver = dragOverIndex === idx && dragIndex !== idx;
+            return (
+              <li
+                key={video.id}
+                draggable
+                onDragStart={() => setDragIndex(idx)}
+                onDragOver={(e) => {
+                  if (dragIndex === null) return;
+                  e.preventDefault();
+                  setDragOverIndex(idx);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragIndex !== null && dragIndex !== idx) {
+                    onMoveItem(dragIndex, idx);
+                  }
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                }}
+                className={`group flex flex-col gap-4 rounded-xl border p-3 transition-colors sm:flex-row sm:items-center ${
+                  isDragOver
+                    ? 'border-[#A52A2A] bg-[#FAF1F1]'
+                    : isDragging
+                    ? 'border-black/[0.12] bg-[#F5F5F7] opacity-60'
+                    : 'border-transparent hover:border-black/[0.06] hover:bg-[#FBFBFD]'
+                }`}
               >
-                <VideoThumbnail src={video.thumbnail} alt={video.title} duration={video.duration} />
-              </button>
+                <div className="hidden items-center gap-1.5 sm:flex shrink-0">
+                  <span
+                    aria-hidden="true"
+                    title="Drag to reorder"
+                    className="cursor-grab active:cursor-grabbing text-[#C7C7CC] group-hover:text-[#6E6E73] transition-colors"
+                  >
+                    <GripVertical className="h-4 w-4" />
+                  </span>
+                  <span className="w-5 font-mono text-sm tabular-nums text-[#86868B]">
+                    {idx + 1}
+                  </span>
+                </div>
 
-              <div className="min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={() => onPlayVideo(video)}
-                  className="text-left focus-visible:outline-none focus-visible:underline"
+                  className="w-full shrink-0 sm:w-44 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A] rounded-xl"
+                  aria-label={`Play ${video.title}`}
                 >
-                  <h3 className="line-clamp-2 text-base font-semibold text-[#1D1D1F] group-hover:text-[#A52A2A] transition-colors">
-                    {video.title}
-                  </h3>
+                  <VideoThumbnail src={video.thumbnail} alt={video.title} duration={video.duration} />
                 </button>
-                <p className="mt-1 text-sm text-[#6E6E73]">
-                  {video.channel} <span aria-hidden="true">·</span> {video.category}
-                </p>
-              </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={idx === 0}
-                  onClick={() => onMoveItem(idx, idx - 1)}
-                  aria-label={`Move ${video.title} up`}
-                  className="rounded-lg p-2 text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F] disabled:opacity-30 disabled:pointer-events-none transition-colors"
-                >
-                  <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  disabled={idx === queue.length - 1}
-                  onClick={() => onMoveItem(idx, idx + 1)}
-                  aria-label={`Move ${video.title} down`}
-                  className="rounded-lg p-2 text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F] disabled:opacity-30 disabled:pointer-events-none transition-colors"
-                >
-                  <ArrowDown className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmState({ kind: 'remove-single', video })}
-                  aria-label={`Remove ${video.title} from queue`}
-                  className="rounded-lg p-2 text-[#6E6E73] hover:bg-[#A52A2A]/10 hover:text-[#A52A2A] transition-colors"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </li>
-          ))}
+                <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => onPlayVideo(video)}
+                    className="text-left focus-visible:outline-none focus-visible:underline"
+                  >
+                    <h3 className="line-clamp-2 text-base font-semibold text-[#1D1D1F] group-hover:text-[#A52A2A] transition-colors">
+                      {video.title}
+                    </h3>
+                  </button>
+                  <p className="mt-1 text-sm text-[#6E6E73]">
+                    {video.channel} <span aria-hidden="true">·</span> {video.category}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => onMoveItem(idx, idx - 1)}
+                    aria-label={`Move ${video.title} up`}
+                    className="rounded-lg p-2 text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  >
+                    <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === queue.length - 1}
+                    onClick={() => onMoveItem(idx, idx + 1)}
+                    aria-label={`Move ${video.title} down`}
+                    className="rounded-lg p-2 text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  >
+                    <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmState({ kind: 'remove-single', video })}
+                    aria-label={`Remove ${video.title} from queue`}
+                    className="rounded-lg p-2 text-[#6E6E73] hover:bg-[#A52A2A]/10 hover:text-[#A52A2A] transition-colors"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
         </ol>
       )}
 
