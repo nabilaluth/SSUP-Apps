@@ -1,9 +1,8 @@
 {
-  "apiKey": "AIzaSyCW-LwLp3lnMHCJeof_g1voYpvqBSGEvJo",
-  "authDomain": "ssup-app-9ebd9.firebaseapp.com",
-  "projectId": "ssup-app-9ebd9",
-  "storageBucket": "ssup-app-9ebd9.firebasestorage.app",
-  "messagingSenderId": "382121317218",
-  "appId": "1:382121317218:web:9feb5651f29383828bd23b",
-  "measurementId": "G-BFVS92CHY8"
+  "apiKey": "AIzaSyAA47s7SebYMqnO3DDxfu11bCGkfvPtUAg",
+  "authDomain": "ssup-yt-auth-d450a.firebaseapp.com",
+  "projectId": "ssup-yt-auth-d450a",
+  "storageBucket": "ssup-yt-auth-d450a.firebasestorage.app",
+  "messagingSenderId": "25332128250",
+  "appId": "1:25332128250:web:a945d7f039640d0a10ac43"
 }
