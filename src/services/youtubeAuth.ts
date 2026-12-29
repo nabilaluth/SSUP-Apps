@@ -23,19 +23,49 @@ const YOUTUBE_READONLY_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly
 const provider = new GoogleAuthProvider();
 provider.addScope(YOUTUBE_READONLY_SCOPE);
 
-// Strict in-memory token cache — never persisted in localStorage or sessionStorage
+// Token disimpan di memori + sessionStorage (bertahan saat refresh, hilang saat tab ditutup)
+const TOKEN_STORAGE_KEY = 'ssup_yt_access_token';
+const TOKEN_EXPIRY_KEY = 'ssup_yt_token_expiry';
+const DEFAULT_TOKEN_TTL_MS = 58 * 60 * 1000;
+
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+
+function saveTokenToSession(token: string): void {
+  cachedAccessToken = token;
+  try {
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    sessionStorage.setItem(
+      TOKEN_EXPIRY_KEY,
+      String(Date.now() + DEFAULT_TOKEN_TTL_MS)
+    );
+  } catch {
+    // Abaikan jika sessionStorage tidak tersedia
+  }
+}
+
+function clearSessionToken(): void {
+  cachedAccessToken = null;
+  try {
+    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    sessionStorage.removeItem(TOKEN_EXPIRY_KEY);
+  } catch {
+    // Abaikan
+  }
+}
 
 export function initYouTubeAuth(
   onAuthSuccess: (user: User, token: string) => void,
   onAuthSignedOut: () => void
 ): () => void {
   return onAuthStateChanged(auth, (user: User | null) => {
-    if (user && cachedAccessToken) {
-      onAuthSuccess(user, cachedAccessToken);
+    const token = getInMemoryAccessToken();
+    if (user && token) {
+      onAuthSuccess(user, token);
     } else if (!isSigningIn) {
-      cachedAccessToken = null;
+      if (!user) {
+        clearSessionToken();
+      }
       onAuthSignedOut();
     }
   });
@@ -49,20 +79,33 @@ export async function signInWithYouTube(): Promise<{ user: User; accessToken: st
     if (!credential?.accessToken) {
       throw new Error('Could not retrieve Google access token.');
     }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
+    saveTokenToSession(credential.accessToken);
+    return { user: result.user, accessToken: credential.accessToken };
   } finally {
     isSigningIn = false;
   }
 }
 
 export async function signOutYouTube(): Promise<void> {
-  cachedAccessToken = null;
+  clearSessionToken();
   await auth.signOut();
 }
 
 export function getInMemoryAccessToken(): string | null {
-  return cachedAccessToken;
+  if (cachedAccessToken) return cachedAccessToken;
+  try {
+    const savedToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    const expiryRaw = sessionStorage.getItem(TOKEN_EXPIRY_KEY);
+    const expiry = expiryRaw ? Number(expiryRaw) : 0;
+    if (savedToken && expiry > Date.now()) {
+      cachedAccessToken = savedToken;
+      return savedToken;
+    }
+    clearSessionToken();
+  } catch {
+    // Abaikan
+  }
+  return null;
 }
 
 export interface LinkedYouTubePlaylist {
@@ -168,7 +211,12 @@ function mapApiVideo(item: YtVideoApiItem): VideoItem | null {
         })
       : undefined,
     category: finalCategory,
-    mediaFormat: finalCategory === 'Music' ? 'music' : finalCategory === 'Podcasts' ? 'podcast' : 'video',
+    mediaFormat:
+      finalCategory === 'Music'
+        ? 'music'
+        : finalCategory === 'Podcasts'
+        ? 'podcast'
+        : 'video',
     thumbnail,
     description,
     source: 'youtube-account',
@@ -203,6 +251,7 @@ export async function fetchLinkedYouTubeData(
   ]);
 
   if (subsRes.status === 401 || likesRes.status === 401 || playlistsRes.status === 401) {
+    clearSessionToken();
     throw new Error('UNAUTHORIZED');
   }
 
@@ -213,7 +262,10 @@ export async function fetchLinkedYouTubeData(
     for (const item of items) {
       const chId = item?.snippet?.resourceId?.channelId;
       const title = item?.snippet?.title;
-      const thumb = item?.snippet?.thumbnails?.medium?.url || item?.snippet?.thumbnails?.default?.url || '';
+      const thumb =
+        item?.snippet?.thumbnails?.medium?.url ||
+        item?.snippet?.thumbnails?.default?.url ||
+        '';
       if (typeof chId === 'string' && typeof title === 'string') {
         subscriptions.push({ channelId: chId, title, thumbnail: thumb });
       }
@@ -248,7 +300,10 @@ export async function fetchLinkedYouTubeData(
           title,
           itemCount,
           thumbnail,
-          description: typeof item?.snippet?.description === 'string' ? item.snippet.description.slice(0, 180) : undefined,
+          description:
+            typeof item?.snippet?.description === 'string'
+              ? item.snippet.description.slice(0, 180)
+              : undefined,
         });
       }
     }
@@ -263,7 +318,9 @@ export async function fetchLinkedYouTubeData(
     const channelUploads = await Promise.allSettled(
       topChannels.map(async (ch) => {
         const res = await fetch(
-          `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${encodeURIComponent(ch.channelId)}&order=date&type=video&videoDuration=medium&maxResults=4`,
+          `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${encodeURIComponent(
+            ch.channelId
+          )}&order=date&type=video&videoDuration=medium&maxResults=4`,
           { headers }
         );
         if (!res.ok) return [] as string[];
@@ -288,12 +345,16 @@ export async function fetchLinkedYouTubeData(
 
     if (videoIds.length > 0) {
       const detailsRes = await fetch(
-        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${encodeURIComponent(videoIds.slice(0, 24).join(','))}`,
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${encodeURIComponent(
+          videoIds.slice(0, 24).join(',')
+        )}`,
         { headers }
       );
       if (detailsRes.ok) {
         const detailsJson = await detailsRes.json();
-        const items: YtVideoApiItem[] = Array.isArray(detailsJson?.items) ? detailsJson.items : [];
+        const items: YtVideoApiItem[] = Array.isArray(detailsJson?.items)
+          ? detailsJson.items
+          : [];
         for (const item of items) {
           const mapped = mapApiVideo(item);
           if (mapped && !seenIds.has(mapped.id)) {
@@ -318,10 +379,13 @@ export async function fetchLinkedPlaylistVideos(
 ): Promise<VideoItem[]> {
   const headers = { Authorization: `Bearer ${accessToken}` };
   const itemsRes = await fetch(
-    `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(playlistId)}&maxResults=35`,
+    `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(
+      playlistId
+    )}&maxResults=35`,
     { headers }
   );
   if (itemsRes.status === 401) {
+    clearSessionToken();
     throw new Error('UNAUTHORIZED');
   }
   if (!itemsRes.ok) {
@@ -337,17 +401,22 @@ export async function fetchLinkedPlaylistVideos(
 
   const uniqueIds = Array.from(new Set(videoIds)).slice(0, 35);
   const detailsRes = await fetch(
-    `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${encodeURIComponent(uniqueIds.join(','))}`,
+    `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${encodeURIComponent(
+      uniqueIds.join(',')
+    )}`,
     { headers }
   );
   if (detailsRes.status === 401) {
+    clearSessionToken();
     throw new Error('UNAUTHORIZED');
   }
   if (!detailsRes.ok) {
     throw new Error('Could not fetch track details for this playlist.');
   }
   const detailsJson = await detailsRes.json();
-  const detailsItems: YtVideoApiItem[] = Array.isArray(detailsJson?.items) ? detailsJson.items : [];
+  const detailsItems: YtVideoApiItem[] = Array.isArray(detailsJson?.items)
+    ? detailsJson.items
+    : [];
   const results: VideoItem[] = [];
   for (const item of detailsItems) {
     const mapped = mapApiVideo(item);
