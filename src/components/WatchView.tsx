@@ -259,37 +259,35 @@ export function WatchView({
   }, [video.id]);
 
   useEffect(() => {
-  if (!('mediaSession' in navigator) || !currentVideo) return;
+    if (!('mediaSession' in navigator) || !video) return;
 
-  navigator.mediaSession.metadata = new MediaMetadata({
-    title: currentVideo.title,
-    artist: currentVideo.channel,
-    album: 'ssup',
-    artwork: [
-      { src: currentVideo.thumbnail, sizes: '320x180', type: 'image/jpeg' },
-    ],
-  });
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: video.title,
+      artist: video.channel,
+      album: 'ssup',
+      artwork: [
+        { src: video.thumbnail, sizes: '320x180', type: 'image/jpeg' },
+      ],
+    });
 
-  navigator.mediaSession.setActionHandler('play', () => {
-    playerRef.current?.playVideo?.();
-  });
-  navigator.mediaSession.setActionHandler('pause', () => {
-    playerRef.current?.pauseVideo?.();
-  });
-  navigator.mediaSession.setActionHandler('nexttrack', () => {
-    onNext?.(); // ganti dengan fungsi Next kamu
-  });
-  navigator.mediaSession.setActionHandler('previoustrack', () => {
-    onPrev?.(); // ganti dengan fungsi Prev kamu
-  });
+    navigator.mediaSession.setActionHandler('play', () => {
+      sendPlayerCommand('playVideo');
+      setIsPausedHint(false);
+    });
+    navigator.mediaSession.setActionHandler('pause', () => {
+      sendPlayerCommand('pauseVideo');
+      setIsPausedHint(true);
+    });
+    navigator.mediaSession.setActionHandler('nexttrack', () => {
+      onPlayNext();
+    });
 
-  return () => {
-    navigator.mediaSession.setActionHandler('play', null);
-    navigator.mediaSession.setActionHandler('pause', null);
-    navigator.mediaSession.setActionHandler('nexttrack', null);
-    navigator.mediaSession.setActionHandler('previoustrack', null);
-  };
-}, [currentVideo, onNext, onPrev]);
+    return () => {
+      navigator.mediaSession.setActionHandler('play', null);
+      navigator.mediaSession.setActionHandler('pause', null);
+      navigator.mediaSession.setActionHandler('nexttrack', null);
+    };
+  }, [video, onPlayNext]);
 
   useEffect(() => {
     if (!preferences.autoSkipSponsor || segments.length === 0) return;
