@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CustomPlaylist, SortOption, VideoItem } from '../types/video';
+import type { LinkedYouTubePlaylist } from '../services/youtubeAuth';
 import { parseBatchYouTubeLinks, sortVideos } from '../utils/youtube';
 import { ConfirmDialog } from './ConfirmDialog';
 import { VideoCard } from './VideoCard';
@@ -47,6 +48,9 @@ interface LibraryViewProps {
   onAddToPlaylistBatch: (playlistId: string, videos: VideoItem[]) => void;
   onNotify?: (message: string) => void;
   onBrowse: () => void;
+  linkedPlaylists?: LinkedYouTubePlaylist[];
+  importingPlaylistId?: string | null;
+  onImportLinkedPlaylist?: (playlist: LinkedYouTubePlaylist) => void;
 }
 
 type ConfirmState =
@@ -78,6 +82,9 @@ export function LibraryView({
   onAddToPlaylistBatch,
   onNotify,
   onBrowse,
+  linkedPlaylists = [],
+  importingPlaylistId = null,
+  onImportLinkedPlaylist,
 }: LibraryViewProps) {
   const [tab, setTab] = useState<'bookmarks' | 'playlists'>(initialTab);
   const [playlistName, setPlaylistName] = useState('');
@@ -712,6 +719,50 @@ export function LibraryView({
                   );
                 })}
               </ul>
+            )}
+
+            {linkedPlaylists.length > 0 && onImportLinkedPlaylist && (
+              <div className="rounded-xl border border-black/[0.08] bg-white p-3.5 space-y-2.5 shadow-xs">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <div className="flex items-center gap-1.5">
+                    <ListMusic className="h-3.5 w-3.5 text-[#A52A2A]" aria-hidden="true" />
+                    <p className="text-xs font-semibold text-[#1D1D1F]">
+                      Your YouTube / Music Playlists
+                    </p>
+                  </div>
+                  <span className="text-[11px] text-[#86868B] tabular-nums">
+                    {linkedPlaylists.length}
+                  </span>
+                </div>
+                <ul className="divide-y divide-black/[0.06] max-h-64 overflow-y-auto">
+                  {linkedPlaylists.map((pl) => {
+                    const isImporting = importingPlaylistId === pl.id;
+                    return (
+                      <li key={pl.id} className="flex items-center justify-between gap-2 py-2 px-1">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-medium text-[#1D1D1F]">{pl.title}</p>
+                          <p className="text-[11px] text-[#6E6E73] tabular-nums">
+                            {pl.itemCount} items
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(importingPlaylistId)}
+                          onClick={() => onImportLinkedPlaylist(pl)}
+                          className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:border-[#A52A2A]/40 hover:bg-[#FAF1F1] hover:text-[#A52A2A] disabled:opacity-50 transition-colors"
+                        >
+                          {isImporting ? (
+                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Plus className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          <span>{isImporting ? 'Importing...' : 'Import'}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
           </div>
 

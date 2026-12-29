@@ -1,4 +1,4 @@
-import { Bookmark, BookmarkCheck, Headphones, ListPlus, Check } from 'lucide-react';
+import { BadgeCheck, Bookmark, BookmarkCheck, Headphones, ListPlus, Check } from 'lucide-react';
 import type { VideoItem } from '../types/video';
 import { VideoThumbnail } from './VideoThumbnail';
 
@@ -50,10 +50,22 @@ export function VideoCard({
         </button>
 
         {/* Unboxed single-line metadata with typographic separators */}
-        <p className="truncate text-[13px] text-[#6E6E73]">
-          <span className="font-medium text-[#48484A]">{video.channel}</span>
-          {video.views ? ` · ${video.views}` : ''}
-          {` · ${video.category}`}
+        <p className="flex items-center gap-1 truncate text-[13px] text-[#6E6E73]">
+          <span className="truncate font-medium text-[#48484A]">{video.channel}</span>
+          {(video.isOfficialArtist || video.isVerified) && (
+            <BadgeCheck
+              className="h-3.5 w-3.5 shrink-0 text-[#A52A2A]"
+              aria-label={video.isOfficialArtist ? 'Official Artist' : 'Verified'}
+            />
+          )}
+          {video.isTopicTrack ? (
+            <span className="shrink-0 text-[#A52A2A] font-medium">· Topic</span>
+          ) : null}
+          {video.views ? <span className="shrink-0">· {video.views}</span> : null}
+          {video.published &&
+          /(ago|day|week|month|year|hour|minute|streamed|premiered|\d{4})/i.test(video.published) ? (
+            <span className="shrink-0">· {video.published}</span>
+          ) : null}
         </p>
 
         {/* Quiet action controls */}

@@ -8,7 +8,12 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { VideoItem } from '../types/video';
-import { formatDuration, isShortVideo, parseIsoDurationSeconds } from '../utils/youtube';
+import {
+  computeMusicScore,
+  formatDuration,
+  isShortVideo,
+  parseIsoDurationSeconds,
+} from '../utils/youtube';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -60,10 +65,19 @@ export function getInMemoryAccessToken(): string | null {
   return cachedAccessToken;
 }
 
+export interface LinkedYouTubePlaylist {
+  id: string;
+  title: string;
+  itemCount: number;
+  thumbnail: string;
+  description?: string;
+}
+
 export interface LinkedYouTubeRecommendations {
   subscriptions: Array<{ channelId: string; title: string; thumbnail: string }>;
   likedVideos: VideoItem[];
   recommendedVideos: VideoItem[];
+  playlists: LinkedYouTubePlaylist[];
 }
 
 interface YtVideoApiItem {
@@ -121,14 +135,28 @@ function mapApiVideo(item: YtVideoApiItem): VideoItem | null {
   }
 
   const category = mapCategoryFromYouTube(item.snippet?.categoryId, title);
+  const channelTitle = item.snippet?.channelTitle || 'YouTube';
+  const description = item.snippet?.description?.slice(0, 320) || undefined;
+  const music = computeMusicScore({
+    title,
+    channel: channelTitle,
+    description,
+    category,
+    categoryId: item.snippet?.categoryId,
+  });
+  const finalCategory =
+    category === 'Music' || music.isTopicTrack || item.snippet?.categoryId === '10'
+      ? 'Music'
+      : category;
   const thumbnail =
     item.snippet?.thumbnails?.medium?.url ||
+    item.snippet?.thumbnails?.high?.url ||
     `https://i.ytimg.com/vi/${item.id}/mqdefault.jpg`;
 
   return {
     id: item.id,
     title,
-    channel: item.snippet?.channelTitle || 'YouTube',
+    channel: channelTitle,
     duration,
     durationSeconds,
     views: formatViews(item.statistics?.viewCount),
@@ -139,11 +167,13 @@ function mapApiVideo(item: YtVideoApiItem): VideoItem | null {
           year: 'numeric',
         })
       : undefined,
-    category,
-    mediaFormat: category === 'Music' ? 'music' : category === 'Podcasts' ? 'podcast' : 'video',
+    category: finalCategory,
+    mediaFormat: finalCategory === 'Music' ? 'music' : finalCategory === 'Podcasts' ? 'podcast' : 'video',
     thumbnail,
-    description: item.snippet?.description?.slice(0, 240) || undefined,
+    description,
     source: 'youtube-account',
+    musicScore: music.score,
+    isTopicTrack: music.isTopicTrack,
   };
 }
 
@@ -157,18 +187,22 @@ export async function fetchLinkedYouTubeData(
 ): Promise<LinkedYouTubeRecommendations> {
   const headers = { Authorization: `Bearer ${accessToken}` };
 
-  const [subsRes, likesRes] = await Promise.all([
+  const [subsRes, likesRes, playlistsRes] = await Promise.all([
     fetch(
-      'https://www.googleapis.com/youtube/v3/subscriptions?part=snippet&mine=true&maxResults=12&order=relevance',
+      'https://www.googleapis.com/youtube/v3/subscriptions?part=snippet&mine=true&maxResults=16&order=relevance',
       { headers }
     ),
     fetch(
-      'https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&myRating=like&maxResults=18',
+      'https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&myRating=like&maxResults=24',
+      { headers }
+    ),
+    fetch(
+      'https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&mine=true&maxResults=15',
       { headers }
     ),
   ]);
 
-  if (subsRes.status === 401 || likesRes.status === 401) {
+  if (subsRes.status === 401 || likesRes.status === 401 || playlistsRes.status === 401) {
     throw new Error('UNAUTHORIZED');
   }
 
@@ -196,16 +230,40 @@ export async function fetchLinkedYouTubeData(
     }
   }
 
-  // Pull recent long-form uploads from up to 4 top subscribed channels for true recommendations
+  const playlists: LinkedYouTubePlaylist[] = [];
+  if (playlistsRes.ok) {
+    const plJson = await playlistsRes.json();
+    const items = Array.isArray(plJson?.items) ? plJson.items : [];
+    for (const item of items) {
+      const id = item?.id;
+      const title = item?.snippet?.title;
+      const itemCount = Number(item?.contentDetails?.itemCount ?? 0);
+      const thumbnail =
+        item?.snippet?.thumbnails?.medium?.url ||
+        item?.snippet?.thumbnails?.default?.url ||
+        '';
+      if (typeof id === 'string' && typeof title === 'string' && itemCount > 0) {
+        playlists.push({
+          id,
+          title,
+          itemCount,
+          thumbnail,
+          description: typeof item?.snippet?.description === 'string' ? item.snippet.description.slice(0, 180) : undefined,
+        });
+      }
+    }
+  }
+
+  // Pull recent long-form uploads from up to 6 top subscribed channels for a richer personalized Home feed
   const recommendedVideos: VideoItem[] = [];
   const seenIds = new Set(likedVideos.map((v) => v.id));
-  const topChannels = subscriptions.slice(0, 4);
+  const topChannels = subscriptions.slice(0, 6);
 
   if (topChannels.length > 0) {
     const channelUploads = await Promise.allSettled(
       topChannels.map(async (ch) => {
         const res = await fetch(
-          `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${encodeURIComponent(ch.channelId)}&order=date&type=video&videoDuration=medium&maxResults=3`,
+          `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${encodeURIComponent(ch.channelId)}&order=date&type=video&videoDuration=medium&maxResults=4`,
           { headers }
         );
         if (!res.ok) return [] as string[];
@@ -230,7 +288,7 @@ export async function fetchLinkedYouTubeData(
 
     if (videoIds.length > 0) {
       const detailsRes = await fetch(
-        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${encodeURIComponent(videoIds.slice(0, 16).join(','))}`,
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${encodeURIComponent(videoIds.slice(0, 24).join(','))}`,
         { headers }
       );
       if (detailsRes.ok) {
@@ -247,5 +305,53 @@ export async function fetchLinkedYouTubeData(
     }
   }
 
-  return { subscriptions, likedVideos, recommendedVideos };
+  return { subscriptions, likedVideos, recommendedVideos, playlists };
+}
+
+/**
+ * Fetches full-length items from one of the signed-in user's YouTube / YouTube Music playlists
+ * so it can be imported into a local folder in LibraryView and played in Audio Mode.
+ */
+export async function fetchLinkedPlaylistVideos(
+  accessToken: string,
+  playlistId: string
+): Promise<VideoItem[]> {
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const itemsRes = await fetch(
+    `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(playlistId)}&maxResults=35`,
+    { headers }
+  );
+  if (itemsRes.status === 401) {
+    throw new Error('UNAUTHORIZED');
+  }
+  if (!itemsRes.ok) {
+    throw new Error('Could not load playlist items from your YouTube account.');
+  }
+  const itemsJson = await itemsRes.json();
+  const rawItems = Array.isArray(itemsJson?.items) ? itemsJson.items : [];
+  const videoIds = rawItems
+    .map((it: { contentDetails?: { videoId?: string } }) => it?.contentDetails?.videoId)
+    .filter((id: unknown): id is string => typeof id === 'string');
+
+  if (videoIds.length === 0) return [];
+
+  const uniqueIds = Array.from(new Set(videoIds)).slice(0, 35);
+  const detailsRes = await fetch(
+    `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${encodeURIComponent(uniqueIds.join(','))}`,
+    { headers }
+  );
+  if (detailsRes.status === 401) {
+    throw new Error('UNAUTHORIZED');
+  }
+  if (!detailsRes.ok) {
+    throw new Error('Could not fetch track details for this playlist.');
+  }
+  const detailsJson = await detailsRes.json();
+  const detailsItems: YtVideoApiItem[] = Array.isArray(detailsJson?.items) ? detailsJson.items : [];
+  const results: VideoItem[] = [];
+  for (const item of detailsItems) {
+    const mapped = mapApiVideo(item);
+    if (mapped) results.push(mapped);
+  }
+  return results;
 }

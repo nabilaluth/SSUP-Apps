@@ -2,10 +2,22 @@ export type VideoCategory =
   | 'All'
   | 'Music'
   | 'Podcasts'
-  | 'Documentaries'
+  | 'Gaming'
   | 'Technology'
+  | 'News'
+  | 'Sports'
+  | 'Comedy'
+  | 'Documentaries'
+  | 'Education'
   | 'Science'
+  | 'Travel'
+  | 'Food'
+  | 'Fitness'
+  | 'Movies'
+  | 'Animation'
   | 'Design'
+  | 'Business'
+  | 'History'
   | 'Culinary';
 
 export type MediaFormat = 'video' | 'music' | 'podcast';
@@ -27,6 +39,12 @@ export interface VideoItem {
   startSeconds?: number;
   watchedAt?: number;
   source?: 'curated' | 'search' | 'batch' | 'youtube-account';
+  musicScore?: number;
+  isTopicTrack?: boolean;
+  hasLyrics?: boolean;
+  hasSyncedLyrics?: boolean;
+  isVerified?: boolean;
+  isOfficialArtist?: boolean;
 }
 
 export type SponsorCategory =
@@ -98,10 +116,22 @@ export const VIDEO_CATEGORIES: VideoCategory[] = [
   'All',
   'Music',
   'Podcasts',
-  'Documentaries',
+  'Gaming',
   'Technology',
+  'News',
+  'Sports',
+  'Comedy',
+  'Documentaries',
+  'Education',
   'Science',
+  'Travel',
+  'Food',
+  'Fitness',
+  'Movies',
+  'Animation',
   'Design',
+  'Business',
+  'History',
   'Culinary',
 ];
 

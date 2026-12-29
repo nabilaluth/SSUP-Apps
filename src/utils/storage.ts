@@ -6,7 +6,10 @@ const STORAGE_KEYS = {
   queue: 'layarbebas:queue:v2',
   playlists: 'layarbebas:playlists:v2',
   preferences: 'layarbebas:preferences:v2',
+  searchHistory: 'ssup:search-history:v1',
 } as const;
+
+export const MAX_SEARCH_HISTORY = 10;
 
 export const DEFAULT_PREFERENCES: PlayerPreferences = {
   autoplayNext: true,
@@ -98,4 +101,16 @@ export function loadPreferences(): PlayerPreferences {
 
 export function savePreferences(prefs: PlayerPreferences): void {
   safeWriteJson(STORAGE_KEYS.preferences, prefs);
+}
+
+export function loadSearchHistory(): string[] {
+  const data = safeReadJson<unknown>(STORAGE_KEYS.searchHistory, []);
+  if (!Array.isArray(data)) return [];
+  return data
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, MAX_SEARCH_HISTORY);
+}
+
+export function saveSearchHistory(items: string[]): void {
+  safeWriteJson(STORAGE_KEYS.searchHistory, items.slice(0, MAX_SEARCH_HISTORY));
 }

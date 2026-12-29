@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ssup icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F5F5F7" />
+    </linearGradient>
+    <linearGradient id="heart" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#B93838" />
+      <stop offset="100%" stop-color="#8B2020" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <path
+    d="M256 392.4c-6.8 0-13.5-2.3-18.9-6.9C170.5 329.3 116 280.1 116 211.2c0-47.5 36.2-84.2 82.8-84.2 25.9 0 44.3 12.1 57.2 28.4 12.9-16.3 31.3-28.4 57.2-28.4 46.6 0 82.8 36.7 82.8 84.2 0 68.9-54.5 118.1-121.1 174.3-5.4 4.6-12.1 6.9-18.9 6.9z"
+    fill="url(#heart)"
+  />
+</svg>

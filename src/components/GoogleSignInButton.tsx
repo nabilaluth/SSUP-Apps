@@ -4,6 +4,7 @@ interface GoogleSignInButtonProps {
   onClick: () => void;
   isLoading?: boolean;
   label?: string;
+  className?: string;
 }
 
 /**
@@ -13,13 +14,14 @@ export function GoogleSignInButton({
   onClick,
   isLoading = false,
   label = 'Sign in with Google',
+  className = '',
 }: GoogleSignInButtonProps) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={isLoading}
-      className="inline-flex items-center justify-center gap-3 whitespace-nowrap rounded-lg border border-black/[0.12] bg-white px-4 py-2.5 text-sm font-medium text-[#1D1D1F] shadow-xs transition-colors hover:bg-[#F5F5F7] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A] focus-visible:ring-offset-2 focus-visible:ring-offset-white"
+      className={`inline-flex items-center justify-center gap-2.5 sm:gap-3 rounded-xl border border-black/[0.12] bg-white px-4 py-2.5 text-sm font-semibold text-[#1D1D1F] shadow-xs transition-colors hover:bg-[#F5F5F7] active:bg-[#EBEBEF] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A] focus-visible:ring-offset-2 focus-visible:ring-offset-white ${className}`}
     >
       {isLoading ? (
         <Loader2 className="h-4 w-4 animate-spin text-[#A52A2A]" aria-hidden="true" />

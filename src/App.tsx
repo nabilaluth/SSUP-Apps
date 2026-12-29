@@ -31,27 +31,33 @@ import {
   isShortUrl,
   isShortVideo,
   parseStartSeconds,
+  prioritizeMusicTracks,
   reorderArray,
   sortVideos,
 } from './utils/youtube';
 import {
+  MAX_SEARCH_HISTORY,
   loadBookmarks,
   loadHistory,
   loadPlaylists,
   loadPreferences,
   loadQueue,
+  loadSearchHistory,
   saveBookmarks,
   saveHistory,
   savePlaylists,
   savePreferences,
   saveQueue,
+  saveSearchHistory,
 } from './utils/storage';
 import {
+  fetchLinkedPlaylistVideos,
   fetchLinkedYouTubeData,
   getInMemoryAccessToken,
   initYouTubeAuth,
   signInWithYouTube,
   signOutYouTube,
+  type LinkedYouTubePlaylist,
   type LinkedYouTubeRecommendations,
 } from './services/youtubeAuth';
 import { Sidebar, TopSearchBar } from './components/Sidebar';
@@ -64,7 +70,10 @@ import { QueueView } from './components/QueueView';
 import { LibraryView } from './components/LibraryView';
 import { HistoryView } from './components/HistoryView';
 import { BatchQueueModal } from './components/BatchQueueModal';
+import { ConnectAccountModal } from './components/ConnectAccountModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 export default function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -79,11 +88,21 @@ export default function App() {
   const [searchInput, setSearchInput] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [searchResults, setSearchResults] = useState<VideoItem[] | null>(null);
+  const [searchContinuation, setSearchContinuation] = useState<{
+    token: string;
+    apiKey: string;
+    clientVersion: string;
+  } | null>(null);
+  const [isLoadingMoreSearch, setIsLoadingMoreSearch] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [musicSearchQuery, setMusicSearchQuery] = useState('');
+  const [musicSearchResults, setMusicSearchResults] = useState<VideoItem[] | null>(null);
+  const [isMusicSearching, setIsMusicSearching] = useState(false);
+  const [musicSearchError, setMusicSearchError] = useState('');
   const [feedByCategory, setFeedByCategory] = useState<Record<string, VideoItem[]>>({});
   const [isLoadingFeed, setIsLoadingFeed] = useState(false);
-  const [feedLimit, setFeedLimit] = useState(40);
+  const [searchHistory, setSearchHistory] = useState<string[]>(() => loadSearchHistory());
 
   const [currentVideo, setCurrentVideo] = useState<VideoItem | null>(null);
   const [audioTrack, setAudioTrack] = useState<VideoItem | null>(null);
@@ -109,11 +128,13 @@ export default function App() {
   const [linkedData, setLinkedData] = useState<LinkedYouTubeRecommendations | null>(null);
   const [isLoadingLinked, setIsLoadingLinked] = useState(false);
   const [linkedError, setLinkedError] = useState('');
+  const [importingPlaylistId, setImportingPlaylistId] = useState<string | null>(null);
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [selectedLibraryTab, setSelectedLibraryTab] = useState<'bookmarks' | 'playlists'>('bookmarks');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -133,6 +154,16 @@ export default function App() {
   useEffect(() => saveQueue(queue), [queue]);
   useEffect(() => savePlaylists(playlists), [playlists]);
   useEffect(() => savePreferences(preferences), [preferences]);
+  useEffect(() => saveSearchHistory(searchHistory), [searchHistory]);
+
+  const recordSearchHistory = useCallback((rawTerm: string) => {
+    const cleaned = rawTerm.trim();
+    if (!cleaned) return;
+    setSearchHistory((prev) => {
+      const next = [cleaned, ...prev.filter((item) => item.toLowerCase() !== cleaned.toLowerCase())];
+      return next.slice(0, MAX_SEARCH_HISTORY);
+    });
+  }, []);
 
   const loadRecommendationsForToken = useCallback(async (token: string) => {
     setIsLoadingLinked(true);
@@ -206,14 +237,20 @@ export default function App() {
     void loadRecommendationsForToken(token);
   }, [handleConnectYouTube, loadRecommendationsForToken]);
 
-  // Load 24-48 live non-Short YouTube recommendations for Home & category tabs
+  // Load live non-Short YouTube recommendations for Home, category tabs, and Music & Podcasts hub
   useEffect(() => {
-    if (activeView !== 'home' || submittedQuery) return;
-    if (feedByCategory[selectedCategory]) return;
+    const targetCategory: VideoCategory | null =
+      activeView === 'music'
+        ? 'Music'
+        : activeView === 'home' && !submittedQuery
+        ? selectedCategory
+        : null;
+    if (!targetCategory) return;
+    if (feedByCategory[targetCategory]) return;
 
     let cancelled = false;
-    setIsLoadingFeed(true);
-    fetch(`/api/feed?category=${encodeURIComponent(selectedCategory)}&limit=48`)
+    if (activeView === 'home') setIsLoadingFeed(true);
+    fetch(`/api/feed?category=${encodeURIComponent(targetCategory)}&limit=80`)
       .then((res) => (res.ok ? res.json() : { videos: [] }))
       .then((data) => {
         if (cancelled) return;
@@ -221,19 +258,19 @@ export default function App() {
         const clean = rawList.filter((item) => !isShortVideo(item));
         setFeedByCategory((prev) => ({
           ...prev,
-          [selectedCategory]: clean,
+          [targetCategory]: clean,
         }));
       })
       .catch(() => {
         if (!cancelled) {
           setFeedByCategory((prev) => ({
             ...prev,
-            [selectedCategory]: [],
+            [targetCategory]: [],
           }));
         }
       })
       .finally(() => {
-        if (!cancelled) setIsLoadingFeed(false);
+        if (!cancelled && activeView === 'home') setIsLoadingFeed(false);
       });
 
     return () => {
@@ -338,25 +375,40 @@ export default function App() {
     }
   }, []);
 
-  const handleSwitchVideoToAudio = useCallback((video: VideoItem, currentSeconds?: number) => {
-    const rawTime =
-      typeof currentSeconds === 'number' && Number.isFinite(currentSeconds) && currentSeconds >= 0
-        ? currentSeconds
-        : videoTimeRef.current || video.startSeconds || 0;
-    const startSec = Math.floor(rawTime);
-    audioTimeRef.current = rawTime;
-    setAudioTrack({ ...video, startSeconds: startSec });
-    setAudioCurrentTime(rawTime);
-    setAudioDuration(video.durationSeconds ?? 0);
-    setAudioSeekRequest(
-      startSec > 0 ? { seconds: startSec, nonce: Date.now() + Math.random() } : null
-    );
-    setIsAudioPlaying(true);
-    setPreferences((prev) => ({ ...prev, audioMode: true }));
-    setCurrentVideo(null);
-    setActiveView('music');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleSwitchVideoToAudio = useCallback(
+    (video: VideoItem, currentSeconds?: number, target: 'card' | 'bar' = 'card') => {
+      const rawTime =
+        typeof currentSeconds === 'number' && Number.isFinite(currentSeconds) && currentSeconds >= 0
+          ? currentSeconds
+          : videoTimeRef.current || video.startSeconds || 0;
+      const startSec = Math.floor(rawTime);
+      audioTimeRef.current = rawTime;
+      setAudioTrack({ ...video, startSeconds: startSec });
+      setAudioCurrentTime(rawTime);
+      setAudioDuration(video.durationSeconds ?? 0);
+      setAudioSeekRequest(
+        startSec > 0 ? { seconds: startSec, nonce: Date.now() + Math.random() } : null
+      );
+      setIsAudioPlaying(true);
+      setPreferences((prev) => ({ ...prev, audioMode: true }));
+      setCurrentVideo(null);
+      if (target === 'card') {
+        setActiveView('music');
+        setIsAudioPopupOpen(true);
+      } else {
+        setIsAudioPopupOpen(false);
+        setActiveView(
+          playbackOrigin === 'library'
+            ? 'library'
+            : playbackOrigin === 'music'
+            ? 'music'
+            : 'home'
+        );
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [playbackOrigin]
+  );
 
   const handleSwitchAudioToVideo = useCallback(
     (video: VideoItem) => {
@@ -544,15 +596,29 @@ export default function App() {
   const linkedAudioItems = useMemo(() => {
     if (!linkedData) return [];
     const pool = [...linkedData.recommendedVideos, ...linkedData.likedVideos];
-    return pool.filter((item) => item.category === 'Music' || item.category === 'Podcasts');
+    const audioOnly = pool.filter(
+      (item) =>
+        item.category === 'Music' ||
+        item.category === 'Podcasts' ||
+        item.isTopicTrack ||
+        (item.musicScore ?? 0) >= 25
+    );
+    return prioritizeMusicTracks(audioOnly);
   }, [linkedData]);
 
   const audioCatalog = useMemo(() => {
-    const combined = [...linkedAudioItems, ...MUSIC_ITEMS, ...PODCAST_ITEMS];
-    return combined.filter(
+    const musicFeedItems = feedByCategory['Music'] ?? [];
+    const combined = [
+      ...linkedAudioItems,
+      ...musicFeedItems,
+      ...MUSIC_ITEMS,
+      ...PODCAST_ITEMS,
+    ];
+    const deduped = combined.filter(
       (item, idx, arr) => !isShortVideo(item) && arr.findIndex((x) => x.id === item.id) === idx
     );
-  }, [linkedAudioItems]);
+    return prioritizeMusicTracks(deduped);
+  }, [linkedAudioItems, feedByCategory]);
 
   const stepAudioTrack = useCallback(
     (direction: 'next' | 'prev') => {
@@ -571,9 +637,15 @@ export default function App() {
           : currentIdx <= 0
           ? pool.length - 1
           : currentIdx - 1;
-      handlePlayAudio(pool[nextIdx]);
+      const nextTrack = pool[nextIdx];
+      if (audioTrack && nextTrack.id === audioTrack.id) {
+        handleSeekAudio(0);
+        setIsAudioPlaying(true);
+        return;
+      }
+      handlePlayAudio(nextTrack);
     },
-    [audioCatalog, audioTrack, handlePlayAudio, preferences.shuffleQueue, queue]
+    [audioCatalog, audioTrack, handlePlayAudio, handleSeekAudio, preferences.shuffleQueue, queue]
   );
 
   const handleCreatePlaylist = useCallback(
@@ -605,6 +677,37 @@ export default function App() {
       return id;
     },
     [showToast]
+  );
+
+  const handleImportLinkedPlaylist = useCallback(
+    async (pl: LinkedYouTubePlaylist) => {
+      const token = getInMemoryAccessToken();
+      if (!token) {
+        showToast('Please reconnect your Google account to import playlists.');
+        return;
+      }
+      setImportingPlaylistId(pl.id);
+      try {
+        const items = await fetchLinkedPlaylistVideos(token, pl.id);
+        if (items.length === 0) {
+          showToast(`No full-length playable items found in "${pl.title}".`);
+          return;
+        }
+        const sortedItems = prioritizeMusicTracks(items);
+        const newId = handleCreatePlaylistWithVideos(pl.title, sortedItems);
+        setSelectedPlaylistId(newId);
+        setSelectedLibraryTab('playlists');
+      } catch (err) {
+        if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+          setLinkedError('Your Google session expired. Please reconnect to import playlists.');
+        } else {
+          showToast(`Could not import "${pl.title}". Please try again.`);
+        }
+      } finally {
+        setImportingPlaylistId(null);
+      }
+    },
+    [handleCreatePlaylistWithVideos, showToast]
   );
 
   const handleDeletePlaylist = useCallback(
@@ -720,16 +823,16 @@ export default function App() {
     setSelectedCategory('All');
     setIsSearching(true);
     setSearchResults(null);
+    setSearchContinuation(null);
     setSearchError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}&mode=all`);
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'Could not reach YouTube search right now.');
       }
-      // Server returns `{ videos: [...], source: 'youtube' }` (keep `results` fallback just in case)
       const list = Array.isArray(data.videos)
         ? data.videos
         : Array.isArray(data.results)
@@ -737,6 +840,15 @@ export default function App() {
         : [];
       const filtered = (list as VideoItem[]).filter((item) => !isShortVideo(item));
       setSearchResults(filtered);
+      if (data.hasMore && data.continuation && data.apiKey) {
+        setSearchContinuation({
+          token: String(data.continuation),
+          apiKey: String(data.apiKey),
+          clientVersion: String(data.clientVersion ?? '2.20250101.00.00'),
+        });
+      } else {
+        setSearchContinuation(null);
+      }
       if (filtered.length === 0 && typeof data.message === 'string' && data.message) {
         setSearchError(data.message);
       }
@@ -745,25 +857,132 @@ export default function App() {
         err instanceof Error ? err.message : 'Unable to complete search. Please try again.'
       );
       setSearchResults([]);
+      setSearchContinuation(null);
     } finally {
       setIsSearching(false);
     }
+  }, []);
+
+  const handleLoadMoreSearch = useCallback(async () => {
+    if (!searchContinuation || isLoadingMoreSearch) return;
+    setIsLoadingMoreSearch(true);
+    try {
+      const params = new URLSearchParams({
+        continuation: searchContinuation.token,
+        apiKey: searchContinuation.apiKey,
+        clientVersion: searchContinuation.clientVersion,
+        mode: 'all',
+      });
+      const res = await fetch(`/api/search?${params.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const incoming = (Array.isArray(data.videos) ? (data.videos as VideoItem[]) : []).filter(
+        (item) => !isShortVideo(item)
+      );
+      setSearchResults((prev) => {
+        const current = prev ?? [];
+        const seen = new Set(current.map((v) => v.id));
+        const merged = [...current];
+        for (const item of incoming) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      if (data.hasMore && data.continuation && data.apiKey) {
+        setSearchContinuation({
+          token: String(data.continuation),
+          apiKey: String(data.apiKey),
+          clientVersion: String(data.clientVersion ?? searchContinuation.clientVersion),
+        });
+      } else {
+        setSearchContinuation(null);
+      }
+    } catch {
+      showToast('Could not load more search results right now.');
+    } finally {
+      setIsLoadingMoreSearch(false);
+    }
+  }, [isLoadingMoreSearch, searchContinuation, showToast]);
+
+  const executeMusicSearch = useCallback(
+    async (query: string, type: 'all' | 'music' | 'podcast' = 'all') => {
+      const trimmed = query.trim();
+      if (!trimmed) {
+        setMusicSearchQuery('');
+        setMusicSearchResults(null);
+        setMusicSearchError('');
+        return;
+      }
+      setActiveView('music');
+      setMusicSearchQuery(trimmed);
+      setIsMusicSearching(true);
+      setMusicSearchResults(null);
+      setMusicSearchError('');
+
+      try {
+        const res = await fetch(
+          `/api/music-search?q=${encodeURIComponent(trimmed)}&type=${encodeURIComponent(type)}`
+        );
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Could not reach music search right now.');
+        }
+        const list = Array.isArray(data.videos) ? (data.videos as VideoItem[]) : [];
+        const filtered = list.filter((item) => !isShortVideo(item));
+        setMusicSearchResults(filtered);
+        if (filtered.length === 0 && typeof data.message === 'string' && data.message) {
+          setMusicSearchError(data.message);
+        }
+      } catch (err) {
+        setMusicSearchError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to search music right now. Please try again.'
+        );
+        setMusicSearchResults([]);
+      } finally {
+        setIsMusicSearching(false);
+      }
+    },
+    []
+  );
+
+  const handleClearMusicSearch = useCallback(() => {
+    setMusicSearchQuery('');
+    setMusicSearchResults(null);
+    setMusicSearchError('');
   }, []);
 
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const raw = searchInput.trim();
     setSearchError('');
+    setMusicSearchError('');
 
     if (!raw) {
-      setSubmittedQuery('');
-      setSearchResults(null);
+      if (activeView === 'music') {
+        handleClearMusicSearch();
+      } else {
+        setSubmittedQuery('');
+        setSearchResults(null);
+      }
       return;
     }
 
     if (isShortUrl(raw)) {
-      setActiveView('home');
-      setSearchError('YouTube Shorts URLs are blocked. Please search or paste a full-length video.');
+      if (activeView === 'music') {
+        setMusicSearchError(
+          'YouTube Shorts URLs are blocked. Please search a song, artist, or podcast.'
+        );
+      } else {
+        setActiveView('home');
+        setSearchError(
+          'YouTube Shorts URLs are blocked. Please search or paste a full-length video.'
+        );
+      }
       return;
     }
 
@@ -836,18 +1055,67 @@ export default function App() {
       return;
     }
 
+    if (activeView === 'music') {
+      recordSearchHistory(raw);
+      await executeMusicSearch(raw, 'all');
+      return;
+    }
+
+    recordSearchHistory(raw);
     await executeLiveSearch(raw);
+  };
+
+  const handleSelectSearchHistory = (term: string) => {
+    setSearchInput(term);
+    recordSearchHistory(term);
+    if (activeView === 'music') {
+      void executeMusicSearch(term, 'all');
+    } else {
+      void executeLiveSearch(term);
+    }
+  };
+
+  const handleRemoveSearchHistory = (term: string) => {
+    setSearchHistory((prev) => prev.filter((item) => item !== term));
+  };
+
+  const handleClearSearchHistory = () => {
+    setSearchHistory([]);
   };
 
   const handleClearSearch = () => {
     setSearchInput('');
-    setSubmittedQuery('');
-    setSearchResults(null);
-    setSearchError('');
+    if (activeView === 'music') {
+      handleClearMusicSearch();
+    } else {
+      setSubmittedQuery('');
+      setSearchResults(null);
+      setSearchContinuation(null);
+      setSearchError('');
+    }
   };
 
   const handleNavigate = (view: ActiveView) => {
+    // Keep any playing video alive in the bottom mini audio bar when leaving WatchView
+    if (activeView === 'watch' && view !== 'watch' && currentVideo) {
+      const exactTime = Math.max(
+        0,
+        Math.floor(videoTimeRef.current || currentVideo.startSeconds || 0)
+      );
+      audioTimeRef.current = exactTime;
+      setAudioTrack({ ...currentVideo, startSeconds: exactTime });
+      setAudioCurrentTime(exactTime);
+      setAudioDuration(currentVideo.durationSeconds ?? 0);
+      setAudioSeekRequest(
+        exactTime > 0 ? { seconds: exactTime, nonce: Date.now() + Math.random() } : null
+      );
+      setIsAudioPlaying(true);
+      setCurrentVideo(null);
+    }
     setActiveView(view);
+    if (view !== 'music') {
+      setIsAudioPopupOpen(false);
+    }
     if (view === 'home') {
       setSearchError('');
     }
@@ -856,34 +1124,50 @@ export default function App() {
 
   const handleCategoryClick = (category: VideoCategory) => {
     setSelectedCategory(category);
-    setFeedLimit(40);
+    setSearchInput('');
     if (searchResults !== null) {
       setSearchResults(null);
+      setSearchContinuation(null);
       setSubmittedQuery('');
-      setSearchInput('');
     }
   };
+
+  const accountVideosForCategory = useMemo(() => {
+    if (!linkedData) return [];
+    const merged = [...linkedData.recommendedVideos, ...linkedData.likedVideos];
+    const deduped = merged.filter(
+      (v, idx, arr) => !isShortVideo(v) && arr.findIndex((x) => x.id === v.id) === idx
+    );
+    const filtered =
+      selectedCategory === 'All'
+        ? deduped
+        : deduped.filter((v) => v.category === selectedCategory || (selectedCategory === 'Music' && v.isTopicTrack));
+    return selectedCategory === 'Music' ? prioritizeMusicTracks(filtered) : filtered;
+  }, [linkedData, selectedCategory]);
 
   const homeFeedPool = useMemo(() => {
     const curatedFiltered = filterVideos(CURATED_VIDEOS, selectedCategory, '');
     const liveItems = feedByCategory[selectedCategory] ?? [];
-    const seen = new Set<string>();
+    const shownInAccountShelf = new Set(accountVideosForCategory.slice(0, 12).map((v) => v.id));
+    const remainingAccount = accountVideosForCategory.slice(12);
+    const seen = new Set<string>(shownInAccountShelf);
     const merged: VideoItem[] = [];
-    for (const item of [...curatedFiltered, ...liveItems]) {
+    for (const item of [...remainingAccount, ...curatedFiltered, ...liveItems]) {
       if (isShortVideo(item) || seen.has(item.id)) continue;
       seen.add(item.id);
       merged.push(item);
     }
-    return merged;
-  }, [selectedCategory, feedByCategory]);
+    // Soft-prioritize "- Topic" / Art Tracks on Music category while keeping live/cover/indie tracks
+    return selectedCategory === 'Music' ? prioritizeMusicTracks(merged) : merged;
+  }, [selectedCategory, feedByCategory, accountVideosForCategory]);
 
   const filteredHomeVideos = useMemo(() => {
-    const base =
-      searchResults !== null
-        ? filterVideos(searchResults, selectedCategory, '')
-        : homeFeedPool.slice(0, feedLimit);
-    return sortVideos(base, homeSort);
-  }, [searchResults, selectedCategory, homeFeedPool, feedLimit, homeSort]);
+    if (searchResults !== null) {
+      const catFiltered = filterVideos(searchResults, selectedCategory, '');
+      return homeSort === 'default' ? catFiltered : sortVideos(catFiltered, homeSort);
+    }
+    return homeSort === 'default' ? homeFeedPool : sortVideos(homeFeedPool, homeSort);
+  }, [searchResults, selectedCategory, homeFeedPool, homeSort]);
 
   const handleOpenPlaylist = useCallback((playlistId: string) => {
     setSelectedPlaylistId(playlistId);
@@ -897,49 +1181,64 @@ export default function App() {
     : undefined;
 
   const hasMiniDock = Boolean(audioTrack && activeView !== 'watch');
+  const isTheaterCollapsed = activeView === 'watch' && preferences.theaterMode;
 
   return (
     <div className="app-cinema-bg flex min-h-screen text-[#1D1D1F]">
-      {/* Apple Music–style Fixed Sidebar + Mobile Drawer */}
+      {/* Apple Music–style Fixed Sidebar + Mobile/Theater Drawer */}
       <Sidebar
         activeView={activeView}
         queueCount={queue.length}
         savedCount={bookmarks.length}
         playlists={playlists}
-        authUser={authUser}
-        isAuthLoading={isAuthLoading}
-        isLoadingLinked={isLoadingLinked}
-        linkedSummary={linkedSummary}
         isMobileOpen={isMobileMenuOpen}
+        isTheaterCollapsed={isTheaterCollapsed}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
         onNavigate={handleNavigate}
         onOpenPlaylist={handleOpenPlaylist}
         onCreatePlaylist={handleCreatePlaylist}
         onOpenBatchModal={() => setIsBatchModalOpen(true)}
-        onConnectYouTube={handleConnectYouTube}
-        onRefreshLinked={handleRefreshLinked}
-        onDisconnectYouTube={handleDisconnectYouTube}
       />
 
       {/* Main Content Workspace beside the Sidebar */}
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-[244px]">
+      <div
+        className={`flex min-w-0 flex-1 flex-col transition-all ${
+          isTheaterCollapsed ? 'lg:pl-0' : 'lg:pl-[244px]'
+        }`}
+      >
         <TopSearchBar
           searchInput={searchInput}
           searchInputRef={searchInputRef}
+          searchHistory={searchHistory}
+          placeholder={
+            activeView === 'music'
+              ? 'Search songs, artists, or podcasts with lyrics...'
+              : 'Search YouTube or paste a video / YT / Spotify playlist link...'
+          }
           onSearchInputChange={(val) => {
             setSearchInput(val);
             if (searchError) setSearchError('');
+            if (musicSearchError) setMusicSearchError('');
           }}
           onSearchSubmit={handleSearchSubmit}
+          onSelectSearchHistory={handleSelectSearchHistory}
+          onRemoveSearchHistory={handleRemoveSearchHistory}
+          onClearSearchHistory={handleClearSearchHistory}
           onClearSearch={handleClearSearch}
+          authUser={authUser}
+          isAuthLoading={isAuthLoading}
+          isTheaterCollapsed={isTheaterCollapsed}
+          onOpenConnectModal={() => setIsConnectModalOpen(true)}
+          onRefreshLinked={handleRefreshLinked}
+          onDisconnectYouTube={handleDisconnectYouTube}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
-          onOpenBatchModal={() => setIsBatchModalOpen(true)}
+          onOpenShortcuts={() => setIsShortcutsOpen(true)}
           onNavigateHome={() => handleNavigate('home')}
         />
 
         <main className={`flex-1 ${hasMiniDock ? 'pb-24' : ''}`}>
           {activeView === 'home' && (
-            <div className="mx-auto max-w-[1440px] space-y-8 px-4 py-5 sm:px-6 lg:px-8 pb-16">
+            <div className="mx-auto max-w-[1440px] space-y-6 px-4 py-5 sm:px-6 lg:px-8 pb-16">
               {/* YouTube-style Category Chips */}
               <div
                 role="tablist"
@@ -1010,7 +1309,7 @@ export default function App() {
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <div className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 shadow-xs">
                         <ArrowUpDown className="h-3.5 w-3.5 text-[#A52A2A]" aria-hidden="true" />
                         <label htmlFor="search-sort-select" className="sr-only">
@@ -1067,19 +1366,41 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                      {filteredHomeVideos.map((video) => (
-                        <VideoCard
-                          key={video.id}
-                          video={video}
-                          isSaved={bookmarks.some((b) => b.id === video.id)}
-                          isQueued={queue.some((q) => q.id === video.id)}
-                          onPlay={handlePlayVideo}
-                          onPlayAudio={handlePlayAudio}
-                          onToggleSave={handleToggleSave}
-                          onAddToQueue={handleAddToQueue}
-                        />
-                      ))}
+                    <div className="space-y-6">
+                      <div className="grid grid-cols-1 gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                        {filteredHomeVideos.map((video) => (
+                          <VideoCard
+                            key={video.id}
+                            video={video}
+                            isSaved={bookmarks.some((b) => b.id === video.id)}
+                            isQueued={queue.some((q) => q.id === video.id)}
+                            onPlay={handlePlayVideo}
+                            onPlayAudio={handlePlayAudio}
+                            onToggleSave={handleToggleSave}
+                            onAddToQueue={handleAddToQueue}
+                          />
+                        ))}
+                      </div>
+
+                      {searchContinuation && (
+                        <div className="flex justify-center pt-2">
+                          <button
+                            type="button"
+                            disabled={isLoadingMoreSearch}
+                            onClick={() => void handleLoadMoreSearch()}
+                            className="inline-flex items-center gap-2 rounded-full border border-black/[0.12] bg-white px-6 py-2.5 text-sm font-semibold text-[#1D1D1F] hover:border-[#A52A2A] hover:text-[#A52A2A] disabled:opacity-50 transition-colors shadow-xs"
+                          >
+                            {isLoadingMoreSearch ? (
+                              <>
+                                <Loader2 className="h-4 w-4 animate-spin text-[#A52A2A]" aria-hidden="true" />
+                                <span>Loading more...</span>
+                              </>
+                            ) : (
+                              <span>Load More Results</span>
+                            )}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </section>
@@ -1093,51 +1414,45 @@ export default function App() {
                     </div>
                   )}
 
-                  {linkedData &&
-                    (linkedData.recommendedVideos.length > 0 ||
-                      linkedData.likedVideos.length > 0) &&
-                    selectedCategory === 'All' && (
-                      <section className="space-y-4">
-                        <div className="flex items-center justify-between">
-                          <h2 className="text-lg font-bold tracking-tight text-[#1D1D1F]">
-                            From Your YouTube Account
-                          </h2>
-                          <span className="text-xs text-[#6E6E73]">Shorts filtered out</span>
-                        </div>
-                        <div className="grid grid-cols-1 gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                          {[...linkedData.recommendedVideos, ...linkedData.likedVideos]
-                            .filter(
-                              (v, idx, arr) => arr.findIndex((x) => x.id === v.id) === idx
-                            )
-                            .slice(0, 8)
-                            .map((video) => (
-                              <VideoCard
-                                key={video.id}
-                                video={video}
-                                isSaved={bookmarks.some((b) => b.id === video.id)}
-                                isQueued={queue.some((q) => q.id === video.id)}
-                                onPlay={handlePlayVideo}
-                                onPlayAudio={handlePlayAudio}
-                                onToggleSave={handleToggleSave}
-                                onAddToQueue={handleAddToQueue}
-                              />
-                            ))}
-                        </div>
-                      </section>
-                    )}
+                  {accountVideosForCategory.length > 0 && (
+                    <section className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-lg font-bold tracking-tight text-[#1D1D1F]">
+                          {selectedCategory === 'All'
+                            ? 'For You · From Your Account'
+                            : `Your ${selectedCategory} Picks`}
+                        </h2>
+                        <span className="text-xs text-[#6E6E73] tabular-nums">
+                          {accountVideosForCategory.length} personalized · zero Shorts
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                        {accountVideosForCategory.slice(0, 12).map((video) => (
+                          <VideoCard
+                            key={`acct-${video.id}`}
+                            video={video}
+                            isSaved={bookmarks.some((b) => b.id === video.id)}
+                            isQueued={queue.some((q) => q.id === video.id)}
+                            onPlay={handlePlayVideo}
+                            onPlayAudio={handlePlayAudio}
+                            onToggleSave={handleToggleSave}
+                            onAddToQueue={handleAddToQueue}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
                   {/* Main YouTube-style Responsive Video Grid (20-50 recommendations) */}
                   <section aria-label="Home video feed" className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-baseline gap-2.5">
+                      <div className="flex items-center gap-2.5">
                         <h1 className="text-lg font-bold tracking-tight text-[#1D1D1F] sm:text-xl">
                           {selectedCategory === 'All' ? 'Recommended' : selectedCategory}
                         </h1>
-                        <span className="text-xs font-medium text-[#86868B] tabular-nums">
-                          {isLoadingFeed
-                            ? 'Loading more...'
-                            : `${filteredHomeVideos.length} videos`}
-                        </span>
+                        {isLoadingFeed && (
+                          <Loader2 className="h-4 w-4 animate-spin text-[#A52A2A]" aria-label="Loading more videos" />
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-3">
                         <div className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 shadow-xs">
@@ -1197,18 +1512,6 @@ export default function App() {
                           </div>
                         ))}
                     </div>
-
-                    {homeFeedPool.length > filteredHomeVideos.length && (
-                      <div className="flex justify-center pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setFeedLimit((prev) => prev + 16)}
-                          className="rounded-full border border-black/[0.12] bg-white px-6 py-2 text-sm font-semibold text-[#1D1D1F] hover:border-[#A52A2A] hover:text-[#A52A2A] transition-colors shadow-xs"
-                        >
-                          Show More ({homeFeedPool.length - filteredHomeVideos.length} more)
-                        </button>
-                      </div>
-                    )}
                   </section>
 
                   {/* Apple Music–style Music & Podcasts Square Shelf */}
@@ -1281,6 +1584,13 @@ export default function App() {
               bookmarks={bookmarks}
               queue={queue}
               preferences={preferences}
+              musicSearchQuery={musicSearchQuery}
+              musicSearchResults={musicSearchResults}
+              isMusicSearching={isMusicSearching}
+              musicSearchError={musicSearchError}
+              onMusicSearch={(query, type) => void executeMusicSearch(query, type)}
+              onClearMusicSearch={handleClearMusicSearch}
+              onClearSearchInput={() => setSearchInput('')}
               onPlayAudio={handlePlayAudio}
               onSeek={handleSeekAudio}
               onTogglePlayPause={() => setIsAudioPlaying((prev) => !prev)}
@@ -1365,6 +1675,9 @@ export default function App() {
               onAddToPlaylistBatch={handleAddToPlaylistBatch}
               onNotify={showToast}
               onBrowse={() => handleNavigate('home')}
+              linkedPlaylists={linkedData?.playlists ?? []}
+              importingPlaylistId={importingPlaylistId}
+              onImportLinkedPlaylist={(pl) => void handleImportLinkedPlaylist(pl)}
             />
           )}
 
@@ -1384,15 +1697,11 @@ export default function App() {
             <p className="flex flex-wrap items-center gap-1.5">
               <Heart className="h-3.5 w-3.5 fill-[#A52A2A] text-[#A52A2A]" aria-hidden="true" />
               <span className="font-brand text-sm font-extrabold text-[#1D1D1F]">ssup</span>
-              <span>· made with love by nabila</span>
+              <span>· made with love to hit play your way · © 2026 nabilaluth</span>
             </p>
-            <button
-              type="button"
-              onClick={() => setIsShortcutsOpen(true)}
-              className="font-medium text-[#48484A] hover:text-[#A52A2A] transition-colors"
-            >
-              Keyboard Shortcuts
-            </button>
+            <div className="flex flex-wrap items-center gap-4">
+              <PWAInstallButton variant="footer" />
+            </div>
           </div>
         </footer>
       </div>
@@ -1447,7 +1756,16 @@ export default function App() {
         }}
       />
 
+      <ConnectAccountModal
+        isOpen={isConnectModalOpen}
+        isLoading={isAuthLoading}
+        onClose={() => setIsConnectModalOpen(false)}
+        onConnect={() => void handleConnectYouTube()}
+      />
+
       <ShortcutsModal isOpen={isShortcutsOpen} onClose={() => setIsShortcutsOpen(false)} />
+
+      <OfflineIndicator hasMiniDock={hasMiniDock} />
 
       {toast && (
         <div

@@ -12,6 +12,11 @@ import {
 } from 'lucide-react';
 import type { PlayerPreferences, VideoItem } from '../types/video';
 import { buildNoCookieEmbedUrl, formatDuration, getSafeThumbnailUrl } from '../utils/youtube';
+import {
+  buildMediaArtwork,
+  safeSetMediaActionHandler,
+  safeSetMediaPositionState,
+} from '../utils/mediaSession';
 
 interface MiniAudioPlayerProps {
   track: VideoItem;
@@ -64,6 +69,34 @@ export function MiniAudioPlayer({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const readyRef = useRef(false);
   const startOffsetRef = useRef<number>(track.startSeconds ?? 0);
+  const loadedTrackIdRef = useRef<string>(track.id);
+  const bootTrackIdRef = useRef<string>(track.id);
+  const switchingTrackUntilRef = useRef<number>(0);
+  const endedForTrackIdRef = useRef<string | null>(null);
+  const playRetryTimerRef = useRef<number | null>(null);
+  const latestRef = useRef({
+    trackId: track.id,
+    isPlaying,
+    isMuted,
+    currentTime,
+    duration,
+    preferences,
+    onProgress,
+    onNext,
+    onStateChange,
+  });
+  latestRef.current = {
+    trackId: track.id,
+    isPlaying,
+    isMuted,
+    currentTime,
+    duration,
+    preferences,
+    onProgress,
+    onNext,
+    onStateChange,
+  };
+
   const [iframeMounted, setIframeMounted] = useState(isPlaying);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [dragValue, setDragValue] = useState<number | null>(null);
@@ -78,14 +111,14 @@ export function MiniAudioPlayer({
 
   const embedUrl = useMemo(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
-    return buildNoCookieEmbedUrl(track.id, {
-      autoplay: isPlaying,
+    return buildNoCookieEmbedUrl(bootTrackIdRef.current, {
+      autoplay: true,
       loop: preferences.loopVideo,
       startSeconds: Math.max(0, Math.floor(startOffsetRef.current)),
       enableJsApi: true,
       origin,
     });
-  }, [track.id, preferences.loopVideo, reloadNonce]);
+  }, [preferences.loopVideo, reloadNonce]);
 
   const sendCommand = (func: string, args: unknown[] = []): boolean => {
     const win = iframeRef.current?.contentWindow;
@@ -97,46 +130,108 @@ export function MiniAudioPlayer({
     return readyRef.current;
   };
 
-  // Mount iframe when playing a new track; keep responsive to Play / Stop
+  const applyPlayerSettings = () => {
+    const p = latestRef.current.preferences;
+    sendCommand('setVolume', [p.volume]);
+    sendCommand(latestRef.current.isMuted || p.volume === 0 ? 'mute' : 'unMute');
+    if (p.playbackRate !== 1) {
+      sendCommand('setPlaybackRate', [p.playbackRate]);
+    }
+  };
+
+  // Clear any pending play retry timer on unmount
+  useEffect(() => {
+    return () => {
+      if (playRetryTimerRef.current !== null) {
+        window.clearTimeout(playRetryTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Handle Play / Pause without double-reloading the iframe
   useEffect(() => {
     if (isPlaying) {
       if (!iframeMounted) {
+        bootTrackIdRef.current = track.id;
+        loadedTrackIdRef.current = track.id;
+        readyRef.current = false;
+        switchingTrackUntilRef.current = Date.now() + 2000;
         setIframeMounted(true);
         setReloadNonce((n) => n + 1);
-      } else {
+      } else if (loadedTrackIdRef.current === track.id) {
         sendCommand('playVideo');
       }
-    } else {
+    } else if (iframeMounted) {
+      switchingTrackUntilRef.current = 0;
       const acked = sendCommand('pauseVideo');
       if (!acked) {
         setIframeMounted(false);
         readyRef.current = false;
       }
     }
-  }, [isPlaying, iframeMounted]);
+  }, [isPlaying, iframeMounted, track.id]);
 
-  // Reset iframe and offset when switching track ID
+  // Instant track switching via loadVideoById when player iframe is already booted
   useEffect(() => {
-    readyRef.current = false;
+    if (loadedTrackIdRef.current === track.id) return;
     startOffsetRef.current = track.startSeconds ?? 0;
+    endedForTrackIdRef.current = null;
     setDragValue(null);
-    setIframeMounted(isPlaying);
-    setReloadNonce((n) => n + 1);
-  }, [track.id]);
+
+    if (playRetryTimerRef.current !== null) {
+      window.clearTimeout(playRetryTimerRef.current);
+      playRetryTimerRef.current = null;
+    }
+
+    if (isPlaying && iframeMounted && readyRef.current) {
+      const startSec = Math.max(0, Math.floor(startOffsetRef.current));
+      loadedTrackIdRef.current = track.id;
+      switchingTrackUntilRef.current = Date.now() + 2000;
+      sendCommand('loadVideoById', [track.id, startSec]);
+      sendCommand('playVideo');
+      applyPlayerSettings();
+      const targetTrackId = track.id;
+      playRetryTimerRef.current = window.setTimeout(() => {
+        if (loadedTrackIdRef.current === targetTrackId && latestRef.current.isPlaying) {
+          sendCommand('playVideo');
+        }
+      }, 250);
+      return;
+    }
+
+    bootTrackIdRef.current = track.id;
+    loadedTrackIdRef.current = track.id;
+    readyRef.current = false;
+    if (isPlaying) {
+      switchingTrackUntilRef.current = Date.now() + 2000;
+      setIframeMounted(true);
+      setReloadNonce((n) => n + 1);
+    } else {
+      switchingTrackUntilRef.current = 0;
+      setIframeMounted(false);
+    }
+  }, [track.id, track.startSeconds, isPlaying, iframeMounted]);
 
   // Apply explicit seek requests from either MiniAudioPlayer, MusicPodcastView, or Lyrics click
   useEffect(() => {
     if (!seekRequest) return;
     const target = Math.max(0, Math.floor(seekRequest.seconds));
     startOffsetRef.current = target;
+    endedForTrackIdRef.current = null;
     if (readyRef.current && iframeMounted) {
       sendCommand('seekTo', [target, true]);
+      if (isPlaying) sendCommand('playVideo');
     } else if (isPlaying) {
+      bootTrackIdRef.current = track.id;
+      loadedTrackIdRef.current = track.id;
+      readyRef.current = false;
+      switchingTrackUntilRef.current = Date.now() + 2000;
       setIframeMounted(true);
       setReloadNonce((n) => n + 1);
     }
   }, [seekRequest?.nonce]);
 
+  // Register YouTube postMessage listener once to avoid churn on every playback tick
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.origin !== 'https://www.youtube-nocookie.com') return;
@@ -148,18 +243,16 @@ export function MiniAudioPlayer({
       }
       if (!payload || typeof payload !== 'object') return;
 
+      const cur = latestRef.current;
+
       if (payload.event === 'onReady' || payload.event === 'initialDelivery') {
         readyRef.current = true;
-        if (!isPlaying) {
+        if (cur.isPlaying) {
+          sendCommand('playVideo');
+        } else {
           sendCommand('pauseVideo');
         }
-        sendCommand('setVolume', [preferences.volume]);
-        if (isMuted || preferences.volume === 0) {
-          sendCommand('mute');
-        }
-        if (preferences.playbackRate !== 1) {
-          sendCommand('setPlaybackRate', [preferences.playbackRate]);
-        }
+        applyPlayerSettings();
       }
 
       if (payload.event === 'infoDelivery' && payload.info && typeof payload.info === 'object') {
@@ -174,13 +267,31 @@ export function MiniAudioPlayer({
             ? info.duration
             : undefined;
         if (nextTime !== undefined || nextDur !== undefined) {
-          onProgress(nextTime ?? currentTime, nextDur ?? duration);
+          cur.onProgress(nextTime ?? cur.currentTime, nextDur ?? cur.duration);
         }
         if (typeof info.playerState === 'number') {
-          if (info.playerState === 1) onStateChange(true);
-          else if (info.playerState === 2) onStateChange(false);
-          else if (info.playerState === 0 && !preferences.loopVideo && preferences.autoplayNext) {
-            onNext();
+          if (info.playerState === 1) {
+            switchingTrackUntilRef.current = 0;
+            endedForTrackIdRef.current = null;
+            cur.onStateChange(true);
+          } else if (info.playerState === 5 && cur.isPlaying) {
+            // Video cued after track switch: force immediate playback
+            sendCommand('playVideo');
+          } else if (info.playerState === 2) {
+            // Ignore transient paused event emitted by YouTube during loadVideoById track swap
+            if (Date.now() < switchingTrackUntilRef.current && cur.isPlaying) {
+              sendCommand('playVideo');
+            } else {
+              cur.onStateChange(false);
+            }
+          } else if (
+            info.playerState === 0 &&
+            !cur.preferences.loopVideo &&
+            cur.preferences.autoplayNext &&
+            endedForTrackIdRef.current !== cur.trackId
+          ) {
+            endedForTrackIdRef.current = cur.trackId;
+            cur.onNext();
           }
         }
       }
@@ -188,20 +299,7 @@ export function MiniAudioPlayer({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [
-    track.id,
-    isPlaying,
-    isMuted,
-    currentTime,
-    duration,
-    preferences.loopVideo,
-    preferences.autoplayNext,
-    preferences.playbackRate,
-    preferences.volume,
-    onProgress,
-    onNext,
-    onStateChange,
-  ]);
+  }, []);
 
   useEffect(() => {
     sendCommand('setVolume', [preferences.volume]);
@@ -211,6 +309,89 @@ export function MiniAudioPlayer({
   useEffect(() => {
     sendCommand('setPlaybackRate', [preferences.playbackRate]);
   }, [preferences.playbackRate]);
+
+  // Lock screen & notification center Media Session controls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title,
+      artist: track.channel,
+      album: 'ssup Audio',
+      artwork: buildMediaArtwork(track.coverArt || track.thumbnail),
+    });
+
+    safeSetMediaActionHandler('play', () => {
+      if (!iframeMounted) {
+        setIframeMounted(true);
+      } else {
+        sendCommand('playVideo');
+      }
+      onStateChange(true);
+    });
+    safeSetMediaActionHandler('pause', () => {
+      sendCommand('pauseVideo');
+      onStateChange(false);
+    });
+    safeSetMediaActionHandler('stop', () => {
+      readyRef.current = false;
+      startOffsetRef.current = 0;
+      setIframeMounted(false);
+      onProgress(0, effectiveDuration);
+      onStop();
+    });
+    safeSetMediaActionHandler('previoustrack', () => onPrev());
+    safeSetMediaActionHandler('nexttrack', () => onNext());
+    safeSetMediaActionHandler('seekto', (details) => {
+      if (typeof details.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+        onSeek(Math.max(0, details.seekTime));
+      }
+    });
+    safeSetMediaActionHandler('seekbackward', (details) => {
+      const step = details.seekOffset ?? 10;
+      onSeek(Math.max(0, currentTime - step));
+    });
+    safeSetMediaActionHandler('seekforward', (details) => {
+      const step = details.seekOffset ?? 10;
+      const target = effectiveDuration > 0 ? Math.min(effectiveDuration, currentTime + step) : currentTime + step;
+      onSeek(Math.max(0, target));
+    });
+
+    return () => {
+      safeSetMediaActionHandler('play', null);
+      safeSetMediaActionHandler('pause', null);
+      safeSetMediaActionHandler('stop', null);
+      safeSetMediaActionHandler('previoustrack', null);
+      safeSetMediaActionHandler('nexttrack', null);
+      safeSetMediaActionHandler('seekto', null);
+      safeSetMediaActionHandler('seekbackward', null);
+      safeSetMediaActionHandler('seekforward', null);
+    };
+  }, [
+    track.id,
+    track.title,
+    track.channel,
+    track.coverArt,
+    track.thumbnail,
+    iframeMounted,
+    currentTime,
+    effectiveDuration,
+    onPrev,
+    onNext,
+    onSeek,
+    onStop,
+    onProgress,
+    onStateChange,
+  ]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (isLive || effectiveDuration <= 0) return;
+    safeSetMediaPositionState(effectiveDuration, currentTime, preferences.playbackRate);
+  }, [isLive, effectiveDuration, currentTime, preferences.playbackRate]);
 
   const handleStopClick = () => {
     readyRef.current = false;
@@ -257,44 +438,44 @@ export function MiniAudioPlayer({
       {iframeMounted && (
         <iframe
           ref={iframeRef}
-          key={`${track.id}-${reloadNonce}`}
+          key={reloadNonce}
           src={embedUrl}
           title={`${track.title} audio engine`}
           onLoad={() => {
             const ping = () => {
               iframeRef.current?.contentWindow?.postMessage(
-                JSON.stringify({ event: 'listening', id: track.id }),
+                JSON.stringify({ event: 'listening', id: latestRef.current.trackId }),
                 'https://www.youtube-nocookie.com'
               );
             };
+            ping();
             window.setTimeout(ping, 250);
             window.setTimeout(ping, 800);
-            window.setTimeout(ping, 1600);
           }}
           allow="autoplay; encrypted-media"
           referrerPolicy="strict-origin-when-cross-origin"
-          className="pointer-events-none fixed bottom-0 right-0 h-[120px] w-[200px] opacity-[0.001] -z-10"
+          className="pointer-events-none fixed bottom-0 right-0 h-[120px] w-[200px] opacity-[0.001] z-0"
         />
       )}
 
-      <div className="mx-auto flex h-[68px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-[66px] sm:h-[68px] max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 lg:px-8">
         {/* Track Info */}
         <button
           type="button"
           onClick={onOpenFullAudio}
-          className="flex min-w-0 items-center gap-3 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A]"
+          className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A]"
         >
           <img
             src={getSafeThumbnailUrl(track.coverArt || track.thumbnail)}
             alt={track.title}
             referrerPolicy="no-referrer"
-            className="h-11 w-11 shrink-0 rounded-lg border border-black/[0.08] object-cover bg-[#F5F5F7] shadow-xs"
+            className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-lg border border-black/[0.08] object-cover bg-[#F5F5F7] shadow-xs"
           />
-          <div className="min-w-0">
-            <p className="truncate max-w-[140px] sm:max-w-[260px] text-sm font-semibold text-[#1D1D1F]">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13px] sm:text-sm font-semibold text-[#1D1D1F]">
               {track.title}
             </p>
-            <p className="truncate max-w-[140px] sm:max-w-[260px] text-xs text-[#6E6E73] tabular-nums">
+            <p className="truncate text-[11px] sm:text-xs text-[#6E6E73] tabular-nums">
               {track.channel} ·{' '}
               {isLive
                 ? 'LIVE'
@@ -308,7 +489,7 @@ export function MiniAudioPlayer({
         </button>
 
         {/* Center Apple Music Transport Controls: Prev / Play-Pause / Stop / Next */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onPrev}
@@ -327,7 +508,7 @@ export function MiniAudioPlayer({
               onTogglePlayPause();
             }}
             aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#A52A2A] text-white hover:bg-[#8B2020] transition-colors shadow-md shadow-[#A52A2A]/25"
+            className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-[#A52A2A] text-white hover:bg-[#8B2020] transition-colors shadow-md shadow-[#A52A2A]/25"
           >
             {isPlaying ? (
               <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
@@ -341,7 +522,7 @@ export function MiniAudioPlayer({
             onClick={handleStopClick}
             aria-label="Stop audio"
             title="Stop audio"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/[0.06] text-[#1D1D1F] hover:bg-black/[0.12] transition-colors"
+            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/[0.06] text-[#1D1D1F] hover:bg-black/[0.12] transition-colors"
           >
             <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
           </button>
@@ -350,14 +531,14 @@ export function MiniAudioPlayer({
             type="button"
             onClick={onNext}
             aria-label="Next audio track"
-            className="inline-flex rounded-full p-2 text-[#48484A] hover:bg-black/[0.06] hover:text-[#1D1D1F] transition-colors"
+            className="inline-flex rounded-full p-1.5 sm:p-2 text-[#48484A] hover:bg-black/[0.06] hover:text-[#1D1D1F] transition-colors"
           >
             <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
           </button>
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <div className="hidden sm:flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-2 py-1 border border-black/[0.06]">
             <button
               type="button"
@@ -388,7 +569,7 @@ export function MiniAudioPlayer({
             type="button"
             onClick={onOpenVideo}
             aria-label="Switch to video player"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-[#F5F5F7] px-2.5 py-1.5 text-xs font-medium text-[#1D1D1F] hover:bg-black/[0.06] transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-[#F5F5F7] p-2 md:px-2.5 md:py-1.5 text-xs font-medium text-[#1D1D1F] hover:bg-black/[0.06] transition-colors"
           >
             <Video className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden md:inline">Video</span>
@@ -401,7 +582,7 @@ export function MiniAudioPlayer({
               onClose();
             }}
             aria-label="Close audio player"
-            className="rounded-lg p-2 text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F] transition-colors"
+            className="rounded-lg p-1.5 sm:p-2 text-[#6E6E73] hover:bg-black/[0.06] hover:text-[#1D1D1F] transition-colors"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

@@ -7,6 +7,7 @@ import {
   Heart,
   History,
   Home,
+  Keyboard,
   ListMusic,
   ListPlus,
   ListVideo,
@@ -15,29 +16,24 @@ import {
   Plus,
   RefreshCw,
   Search,
+  User as UserIcon,
   X,
 } from 'lucide-react';
 import type { ActiveView, CustomPlaylist } from '../types/video';
-import { GoogleSignInButton } from './GoogleSignInButton';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   activeView: ActiveView;
   queueCount: number;
   savedCount: number;
   playlists: CustomPlaylist[];
-  authUser: User | null;
-  isAuthLoading: boolean;
-  isLoadingLinked: boolean;
-  linkedSummary?: string;
   isMobileOpen: boolean;
+  isTheaterCollapsed?: boolean;
   onCloseMobile: () => void;
   onNavigate: (view: ActiveView) => void;
   onOpenPlaylist: (playlistId: string) => void;
   onCreatePlaylist: (name: string) => void;
   onOpenBatchModal: () => void;
-  onConnectYouTube: () => void;
-  onRefreshLinked: () => void;
-  onDisconnectYouTube: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: ActiveView; label: string; icon: typeof Home }> = [
@@ -53,19 +49,13 @@ export function Sidebar({
   queueCount,
   savedCount,
   playlists,
-  authUser,
-  isAuthLoading,
-  isLoadingLinked,
-  linkedSummary,
   isMobileOpen,
+  isTheaterCollapsed = false,
   onCloseMobile,
   onNavigate,
   onOpenPlaylist,
   onCreatePlaylist,
   onOpenBatchModal,
-  onConnectYouTube,
-  onRefreshLinked,
-  onDisconnectYouTube,
 }: SidebarProps) {
   const [showNewPlaylist, setShowNewPlaylist] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -251,7 +241,7 @@ export function Sidebar({
           )}
         </div>
 
-        <div className="px-1 pt-1">
+        <div className="px-1 pt-1 space-y-2">
           <button
             type="button"
             onClick={() => {
@@ -263,76 +253,23 @@ export function Sidebar({
             <ListPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Add Links</span>
           </button>
+          <PWAInstallButton variant="sidebar" />
         </div>
       </nav>
-
-      {/* Bottom YouTube Account Panel */}
-      <div className="border-t border-black/[0.07] p-3.5">
-        {!authUser ? (
-          <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-3 shadow-xs">
-            <div>
-              <p className="text-xs font-semibold text-[#1D1D1F]">YouTube Account</p>
-              <p className="mt-0.5 text-[11px] leading-snug text-[#6E6E73]">
-                Connect Google for recommendations with zero Shorts.
-              </p>
-            </div>
-            <div className="[&>button]:w-full [&>button]:py-2 [&>button]:text-xs">
-              <GoogleSignInButton
-                onClick={onConnectYouTube}
-                isLoading={isAuthLoading}
-                label="Connect Google"
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-3 shadow-xs">
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold text-[#1D1D1F]">
-                {authUser.displayName || authUser.email || 'YouTube User'}
-              </p>
-              {linkedSummary && (
-                <p className="mt-0.5 truncate text-[11px] text-[#6E6E73] tabular-nums">
-                  {linkedSummary}
-                </p>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onRefreshLinked}
-                disabled={isLoadingLinked}
-                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-black/[0.1] bg-[#F5F5F7] px-2 py-1.5 text-[11px] font-medium text-[#1D1D1F] hover:bg-black/[0.06] disabled:opacity-50 transition-colors"
-              >
-                <RefreshCw
-                  className={`h-3 w-3 ${isLoadingLinked ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>Sync</span>
-              </button>
-              <button
-                type="button"
-                onClick={onDisconnectYouTube}
-                aria-label="Sign out of YouTube account"
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-black/[0.1] px-2.5 py-1.5 text-[11px] font-medium text-[#6E6E73] hover:border-[#A52A2A]/40 hover:bg-[#A52A2A]/10 hover:text-[#A52A2A] transition-colors"
-              >
-                <LogOut className="h-3 w-3" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 
   return (
     <>
-      <aside className="hidden lg:block fixed inset-y-0 left-0 z-40 w-[244px] border-r border-black/[0.07]">
-        {sidebarContent}
-      </aside>
+      {!isTheaterCollapsed && (
+        <aside className="hidden lg:block fixed inset-y-0 left-0 z-40 w-[244px] border-r border-black/[0.07]">
+          {sidebarContent}
+        </aside>
+      )}
 
       {isMobileOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-50 flex"
+          className={`${isTheaterCollapsed ? '' : 'lg:hidden'} fixed inset-0 z-50 flex`}
           role="dialog"
           aria-modal="true"
           aria-label="Navigation menu"
@@ -354,92 +291,307 @@ export function Sidebar({
 interface TopSearchBarProps {
   searchInput: string;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  searchHistory?: string[];
   onSearchInputChange: (val: string) => void;
   onSearchSubmit: (e: React.FormEvent) => void;
+  onSelectSearchHistory?: (term: string) => void;
+  onRemoveSearchHistory?: (term: string) => void;
+  onClearSearchHistory?: () => void;
   onClearSearch: () => void;
+  authUser?: User | null;
+  isAuthLoading?: boolean;
+  isTheaterCollapsed?: boolean;
+  onOpenConnectModal?: () => void;
+  onRefreshLinked?: () => void;
+  onDisconnectYouTube?: () => void;
   onOpenMobileMenu: () => void;
-  onOpenBatchModal: () => void;
+  onOpenShortcuts?: () => void;
   onNavigateHome: () => void;
+  placeholder?: string;
 }
 
 export function TopSearchBar({
   searchInput,
   searchInputRef,
+  searchHistory = [],
   onSearchInputChange,
   onSearchSubmit,
+  onSelectSearchHistory,
+  onRemoveSearchHistory,
+  onClearSearchHistory,
   onClearSearch,
+  authUser = null,
+  isAuthLoading = false,
+  isTheaterCollapsed = false,
+  onOpenConnectModal,
+  onRefreshLinked,
+  onDisconnectYouTube,
   onOpenMobileMenu,
-  onOpenBatchModal,
+  onOpenShortcuts,
   onNavigateHome,
+  placeholder = 'Search YouTube or paste a video / YT / Spotify playlist link...',
 }: TopSearchBarProps) {
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+
+  const visibleHistory = searchHistory.filter((item) => {
+    const q = searchInput.trim().toLowerCase();
+    return !q || item.toLowerCase().includes(q);
+  });
+
+  const showHistoryDropdown = isSearchFocused && visibleHistory.length > 0 && Boolean(onSelectSearchHistory);
+
   return (
-    <header className="sticky top-0 z-30 h-16 border-b border-black/[0.07] bg-white/85 backdrop-blur-2xl">
-      <div className="flex h-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-2 lg:hidden shrink-0">
+    <header
+      className={`sticky top-0 z-30 border-b border-black/[0.07] bg-white/85 backdrop-blur-2xl transition-all ${
+        isTheaterCollapsed ? 'h-13' : 'h-16'
+      }`}
+    >
+      <div className="flex h-full items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 lg:px-8">
+        <div
+          className={`flex items-center gap-1.5 shrink-0 ${
+            isTheaterCollapsed ? '' : 'lg:hidden'
+          }`}
+        >
           <button
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Open navigation menu"
-            className="rounded-lg p-2 text-[#48484A] hover:bg-black/[0.05] hover:text-[#1D1D1F]"
+            className={`rounded-lg text-[#48484A] hover:bg-black/[0.05] hover:text-[#1D1D1F] transition-all ${
+              isTheaterCollapsed ? 'p-1.5' : 'p-2'
+            }`}
           >
-            <Menu className="h-5 w-5" aria-hidden="true" />
+            <Menu
+              className={isTheaterCollapsed ? 'h-4 w-4' : 'h-5 w-5'}
+              aria-hidden="true"
+            />
           </button>
           <button
             type="button"
             onClick={onNavigateHome}
-            className="hidden sm:inline-flex items-center gap-1.5 font-brand text-[21px] font-extrabold leading-none text-[#1D1D1F]"
+            className={`hidden sm:inline-flex items-center gap-1.5 font-brand font-extrabold leading-none text-[#1D1D1F] ${
+              isTheaterCollapsed ? 'text-[18px]' : 'text-[21px]'
+            }`}
           >
-            <Heart className="h-5 w-5 shrink-0 fill-[#A52A2A] text-[#A52A2A]" aria-hidden="true" />
+            <Heart
+              className={`shrink-0 fill-[#A52A2A] text-[#A52A2A] ${
+                isTheaterCollapsed ? 'h-4 w-4' : 'h-5 w-5'
+              }`}
+              aria-hidden="true"
+            />
             <span>ssup</span>
           </button>
         </div>
 
-        <form
-          onSubmit={onSearchSubmit}
-          role="search"
-          className="relative flex-1 max-w-2xl lg:mx-auto"
-        >
-          <Search
-            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#86868B]"
-            aria-hidden="true"
-          />
-          <input
-            ref={searchInputRef}
-            type="search"
-            value={searchInput}
-            onChange={(e) => onSearchInputChange(e.target.value)}
-            placeholder="Search YouTube or paste a video / YT / Spotify playlist link..."
-            className="w-full rounded-full border border-black/[0.08] bg-[#F5F5F7] py-2 pl-10 pr-24 text-sm text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#A52A2A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#A52A2A]/20 transition-colors"
-          />
-          <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
-            {searchInput && (
+        <div className="relative flex-1 min-w-0 max-w-2xl lg:mx-auto">
+          <form
+            onSubmit={(e) => {
+              setIsSearchFocused(false);
+              onSearchSubmit(e);
+            }}
+            role="search"
+            className="flex w-full items-center gap-1.5 sm:gap-2 rounded-full border border-black/[0.08] bg-[#F5F5F7] p-1 pl-3 sm:pl-3.5 focus-within:border-[#A52A2A] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#A52A2A]/20 transition-colors"
+          >
+            <Search
+              className="h-4 w-4 shrink-0 text-[#86868B]"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={searchInput}
+              onFocus={() => setIsSearchFocused(true)}
+              onBlur={() => {
+                // Delay so click handlers inside dropdown fire before unmount
+                window.setTimeout(() => setIsSearchFocused(false), 150);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setIsSearchFocused(false);
+                  searchInputRef.current?.blur();
+                }
+              }}
+              onChange={(e) => onSearchInputChange(e.target.value)}
+              placeholder={placeholder}
+              className="min-w-0 flex-1 bg-transparent py-1 text-[13px] sm:text-sm text-[#1D1D1F] placeholder:text-[#86868B] focus:outline-none"
+            />
+            <div className="flex shrink-0 items-center gap-1">
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={onClearSearch}
+                  aria-label="Clear search"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#86868B] hover:bg-black/[0.06] hover:text-[#1D1D1F] transition-colors"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="submit"
+                aria-label="Search"
+                className="inline-flex h-7 sm:h-8 shrink-0 items-center justify-center rounded-full bg-[#A52A2A] px-3 sm:px-4 text-xs font-semibold leading-none text-white whitespace-nowrap hover:bg-[#8B2020] transition-colors"
+              >
+                Search
+              </button>
+            </div>
+          </form>
+
+          {showHistoryDropdown && (
+            <div
+              role="listbox"
+              aria-label="Recent searches"
+              className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-xl"
+            >
+              <div className="flex items-center justify-between border-b border-black/[0.06] px-3.5 py-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
+                  Recent Searches
+                </span>
+                {onClearSearchHistory && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onClearSearchHistory();
+                    }}
+                    className="text-[11px] font-medium text-[#A52A2A] hover:underline"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+              <ul className="max-h-72 overflow-y-auto py-1">
+                {visibleHistory.map((term) => (
+                  <li key={term} className="flex items-center justify-between gap-2 px-2 hover:bg-[#F5F5F7]">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setIsSearchFocused(false);
+                        onSelectSearchHistory?.(term);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-2 text-left text-sm text-[#1D1D1F]"
+                    >
+                      <History className="h-3.5 w-3.5 shrink-0 text-[#86868B]" aria-hidden="true" />
+                      <span className="truncate">{term}</span>
+                    </button>
+                    {onRemoveSearchHistory && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          onRemoveSearchHistory(term);
+                        }}
+                        aria-label={`Remove "${term}" from search history`}
+                        className="shrink-0 rounded-full p-1.5 text-[#86868B] hover:bg-black/[0.08] hover:text-[#1D1D1F]"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+              className="hidden sm:inline-flex items-center justify-center rounded-full border border-black/[0.08] bg-[#F5F5F7] p-2 text-[#48484A] hover:bg-black/[0.06] hover:text-[#A52A2A] transition-colors"
+            >
+              <Keyboard className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+          <div className="lg:hidden">
+            <PWAInstallButton variant="compact" />
+          </div>
+          <div className="relative">
+            {!authUser ? (
               <button
                 type="button"
-                onClick={onClearSearch}
-                aria-label="Clear search"
-                className="rounded-full p-1 text-[#86868B] hover:bg-black/[0.06] hover:text-[#1D1D1F]"
+                disabled={isAuthLoading}
+                onClick={() => onOpenConnectModal?.()}
+                aria-label="Connect Google account"
+                title="Connect Google account"
+                className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-black/[0.08] bg-[#F5F5F7] text-[#48484A] hover:bg-black/[0.06] hover:text-[#A52A2A] disabled:opacity-50 transition-colors"
               >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <UserIcon className="h-4 w-4" aria-hidden="true" />
               </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsAccountMenuOpen((prev) => !prev)}
+                  aria-label="Google account menu"
+                  aria-expanded={isAccountMenuOpen}
+                  title={authUser.displayName || authUser.email || 'Google Account'}
+                  className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center overflow-hidden rounded-full border border-black/[0.1] bg-[#A52A2A] text-xs font-bold text-white shadow-xs hover:ring-2 hover:ring-[#A52A2A]/30 transition-all"
+                >
+                  {authUser.photoURL ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt={authUser.displayName || 'Google Account'}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span>{(authUser.displayName || authUser.email || 'U').charAt(0).toUpperCase()}</span>
+                  )}
+                </button>
+                {isAccountMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setIsAccountMenuOpen(false)}
+                      aria-hidden="true"
+                    />
+                    <div className="absolute right-0 top-full z-50 mt-2 w-56 max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-black/[0.08] bg-white p-2 shadow-xl">
+                      <div className="border-b border-black/[0.06] px-2.5 py-2">
+                        <p className="truncate text-xs font-semibold text-[#1D1D1F]">
+                          {authUser.displayName || 'YouTube User'}
+                        </p>
+                        {authUser.email && (
+                          <p className="truncate text-[11px] text-[#6E6E73]">{authUser.email}</p>
+                        )}
+                      </div>
+                      <div className="mt-1 space-y-0.5">
+                        {onRefreshLinked && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAccountMenuOpen(false);
+                              onRefreshLinked();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#1D1D1F] hover:bg-[#F5F5F7]"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5 text-[#6E6E73]" aria-hidden="true" />
+                            <span>Sync YouTube Account</span>
+                          </button>
+                        )}
+                        {onDisconnectYouTube && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAccountMenuOpen(false);
+                              onDisconnectYouTube();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#A52A2A] hover:bg-[#FAF1F1]"
+                          >
+                            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Sign out</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </>
             )}
-            <button
-              type="submit"
-              className="rounded-full bg-[#A52A2A] px-3.5 py-1 text-xs font-semibold text-white hover:bg-[#8B2020] transition-colors"
-            >
-              Search
-            </button>
           </div>
-        </form>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenBatchModal}
-            aria-label="Add multiple links to queue"
-            className="lg:hidden inline-flex items-center justify-center rounded-full bg-[#A52A2A] p-2 text-white hover:bg-[#8B2020] transition-colors"
-          >
-            <ListPlus className="h-4 w-4" aria-hidden="true" />
-          </button>
         </div>
       </div>
     </header>

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Bookmark,
   BookmarkCheck,
   Check,
@@ -11,13 +10,15 @@ import {
   Headphones,
   Keyboard,
   Link2,
+  ListMusic,
   ListPlus,
   Maximize2,
+  Mic2,
   Minimize2,
+  PanelBottom,
   Play,
   Plus,
   Repeat,
-  ShieldCheck,
   SkipForward,
   Subtitles,
   Trash2,
@@ -26,7 +27,6 @@ import {
   PLAYBACK_RATES,
   SPONSOR_CATEGORY_COLORS,
   SPONSOR_CATEGORY_LABELS,
-  SUBTITLE_LANGUAGES,
   type CustomPlaylist,
   type PlayerPreferences,
   type SponsorCategory,
@@ -43,7 +43,13 @@ import {
   parseStartSeconds,
 } from '../utils/youtube';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LyricsPanel } from './LyricsPanel';
 import { VideoThumbnail } from './VideoThumbnail';
+import {
+  buildMediaArtwork,
+  safeSetMediaActionHandler,
+  safeSetMediaPositionState,
+} from '../utils/mediaSession';
 
 interface WatchViewProps {
   video: VideoItem;
@@ -54,7 +60,7 @@ interface WatchViewProps {
   isSaved: boolean;
   onBack: () => void;
   onPlayVideo: (video: VideoItem) => void;
-  onSwitchToAudio: (video: VideoItem, currentSeconds: number) => void;
+  onSwitchToAudio: (video: VideoItem, currentSeconds: number, target?: 'card' | 'bar') => void;
   onTimeChange?: (seconds: number) => void;
   onPlayNext: () => void;
   onToggleSave: (video: VideoItem) => void;
@@ -126,20 +132,85 @@ export function WatchView({
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [isLinkDragActive, setIsLinkDragActive] = useState(false);
   const [queueItemToRemove, setQueueItemToRemove] = useState<VideoItem | null>(null);
+  const [sideTab, setSideTab] = useState<'queue' | 'lyrics'>(
+    video.mediaFormat === 'music' || video.category === 'Music' ? 'lyrics' : 'queue'
+  );
 
-  // Subtitle deliberately excluded from embedUrl dependencies so changing it
-  // does NOT reload the iframe from 0:00.
+  // Sync default tab softly when switching between music and regular video
+  useEffect(() => {
+    setSideTab(video.mediaFormat === 'music' || video.category === 'Music' ? 'lyrics' : 'queue');
+  }, [video.id, video.mediaFormat, video.category]);
+
+  const [subtitleStartSec, setSubtitleStartSec] = useState<number>(video.startSeconds ?? 0);
+  const [videoCaptionLangs, setVideoCaptionLangs] = useState<Array<{ code: string; name: string }>>([]);
+  const [videoUploadDate, setVideoUploadDate] = useState<string | null>(null);
+  const [loadingCaptionLangs, setLoadingCaptionLangs] = useState(false);
+  const currentTimeRef = useRef<number>(video.startSeconds ?? 0);
+  currentTimeRef.current = currentTime;
+
+  useEffect(() => {
+    setSubtitleStartSec(video.startSeconds ?? 0);
+  }, [video.id, video.startSeconds]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingCaptionLangs(true);
+    setVideoCaptionLangs([]);
+    setVideoUploadDate(null);
+    fetch(`/api/captions-info?videoId=${encodeURIComponent(video.id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (Array.isArray(data.availableLanguages)) {
+          setVideoCaptionLangs(data.availableLanguages);
+        }
+        if (typeof data.uploadDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.uploadDate)) {
+          setVideoUploadDate(data.uploadDate);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setVideoCaptionLangs([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCaptionLangs(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [video.id]);
+
+  const subtitleOptions = useMemo(() => {
+    const opts: Array<{ code: string; label: string }> = [
+      { code: 'off', label: 'Off' },
+      { code: 'auto', label: 'Auto' },
+    ];
+    for (const lang of videoCaptionLangs) {
+      opts.push({ code: lang.code, label: lang.name });
+    }
+    return opts;
+  }, [videoCaptionLangs]);
+
+  const effectiveSubtitleLang = useMemo(() => {
+    if (preferences.subtitleLang === 'off' || preferences.subtitleLang === 'auto') {
+      return preferences.subtitleLang;
+    }
+    if (videoCaptionLangs.some((l) => l.code === preferences.subtitleLang)) {
+      return preferences.subtitleLang;
+    }
+    return 'auto';
+  }, [preferences.subtitleLang, videoCaptionLangs]);
+
   const embedUrl = useMemo(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
     return buildNoCookieEmbedUrl(video.id, {
       autoplay: true,
       loop: preferences.loopVideo,
-      startSeconds: video.startSeconds ?? 0,
+      startSeconds: subtitleStartSec,
       enableJsApi: true,
       origin,
-      subtitleLang: prefsRef.current.subtitleLang,
+      subtitleLang: effectiveSubtitleLang,
     });
-  }, [video.id, video.startSeconds, preferences.loopVideo]);
+  }, [video.id, subtitleStartSec, preferences.loopVideo, effectiveSubtitleLang]);
 
   const sendPlayerCommand = (func: string, args: unknown[] = []) => {
     const win = iframeRef.current?.contentWindow;
@@ -184,6 +255,7 @@ export function WatchView({
 
       if (payload.event === 'onReady' || payload.event === 'initialDelivery') {
         playerReadyRef.current = true;
+        sendPlayerCommand('playVideo');
         const p = prefsRef.current;
         if (p.playbackRate !== 1) {
           sendPlayerCommand('setPlaybackRate', [p.playbackRate]);
@@ -210,6 +282,8 @@ export function WatchView({
               hasEndedRef.current = true;
               onPlayNext();
             }
+          } else if (info.playerState === 5) {
+            sendPlayerCommand('playVideo');
           } else if (info.playerState === 2) {
             setIsPausedHint(true);
           } else if (info.playerState === 1) {
@@ -259,35 +333,59 @@ export function WatchView({
   }, [video.id]);
 
   useEffect(() => {
-    if (!('mediaSession' in navigator) || !video) return;
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !video) return;
 
     navigator.mediaSession.metadata = new MediaMetadata({
       title: video.title,
       artist: video.channel,
       album: 'ssup',
-      artwork: [
-        { src: video.thumbnail, sizes: '320x180', type: 'image/jpeg' },
-      ],
+      artwork: buildMediaArtwork(video.coverArt || video.thumbnail),
     });
 
-    navigator.mediaSession.setActionHandler('play', () => {
+    safeSetMediaActionHandler('play', () => {
       sendPlayerCommand('playVideo');
       setIsPausedHint(false);
     });
-    navigator.mediaSession.setActionHandler('pause', () => {
+    safeSetMediaActionHandler('pause', () => {
       sendPlayerCommand('pauseVideo');
       setIsPausedHint(true);
     });
-    navigator.mediaSession.setActionHandler('nexttrack', () => {
+    safeSetMediaActionHandler('nexttrack', () => {
       onPlayNext();
+    });
+    safeSetMediaActionHandler('seekto', (details) => {
+      if (typeof details.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+        sendPlayerCommand('seekTo', [Math.max(0, details.seekTime), true]);
+      }
+    });
+    safeSetMediaActionHandler('seekbackward', (details) => {
+      const step = details.seekOffset ?? 10;
+      sendPlayerCommand('seekTo', [Math.max(0, currentTime - step), true]);
+    });
+    safeSetMediaActionHandler('seekforward', (details) => {
+      const step = details.seekOffset ?? 10;
+      sendPlayerCommand('seekTo', [Math.max(0, currentTime + step), true]);
     });
 
     return () => {
-      navigator.mediaSession.setActionHandler('play', null);
-      navigator.mediaSession.setActionHandler('pause', null);
-      navigator.mediaSession.setActionHandler('nexttrack', null);
+      safeSetMediaActionHandler('play', null);
+      safeSetMediaActionHandler('pause', null);
+      safeSetMediaActionHandler('nexttrack', null);
+      safeSetMediaActionHandler('seekto', null);
+      safeSetMediaActionHandler('seekbackward', null);
+      safeSetMediaActionHandler('seekforward', null);
     };
-  }, [video, onPlayNext]);
+  }, [video, currentTime, onPlayNext]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    navigator.mediaSession.playbackState = isPausedHint ? 'paused' : 'playing';
+  }, [isPausedHint]);
+
+  useEffect(() => {
+    if (!video.durationSeconds || video.duration.toUpperCase() === 'LIVE') return;
+    safeSetMediaPositionState(video.durationSeconds, currentTime, preferences.playbackRate);
+  }, [video.durationSeconds, video.duration, currentTime, preferences.playbackRate]);
 
   useEffect(() => {
     if (!preferences.autoSkipSponsor || segments.length === 0) return;
@@ -471,9 +569,11 @@ export function WatchView({
   };
 
   const handleSubtitleChange = (code: string) => {
+    const resumeAt = Math.max(0, Math.floor(currentTimeRef.current));
+    setSubtitleStartSec(resumeAt);
     onUpdatePreferences({ subtitleLang: code });
     applySubtitlePreference(code);
-    const label = SUBTITLE_LANGUAGES.find((s) => s.code === code)?.label ?? code;
+    const label = subtitleOptions.find((s) => s.code === code)?.label ?? code;
     onNotify(code === 'off' ? 'Subtitles turned off.' : `Subtitles set to ${label}.`);
   };
 
@@ -515,30 +615,13 @@ export function WatchView({
   return (
     <section
       aria-label="ssup ad-free video player"
-      className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 lg:px-8 pb-24"
+      className="mx-auto max-w-[1440px] px-3.5 py-4 sm:px-6 sm:py-5 lg:px-8 pb-24"
     >
-      <div className="mb-4 flex items-center justify-between gap-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 rounded-lg px-2 py-1 -ml-2 text-sm font-medium text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F] transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Back to Home</span>
-        </button>
-
-        <div className="flex items-center gap-2 text-xs text-[#6E6E73]">
-          <ShieldCheck className="h-4 w-4 text-[#A52A2A]" aria-hidden="true" />
-          <span className="hidden sm:inline">Zero Ads · Zero Shorts · Privacy Player</span>
-          <span className="sm:hidden">Ad-Free</span>
-        </div>
-      </div>
-
       <div
-        className={`grid gap-6 ${
+        className={`grid gap-5 sm:gap-6 ${
           preferences.theaterMode
             ? 'grid-cols-1'
-            : 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px]'
+            : 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px]'
         }`}
       >
         <div className="min-w-0 space-y-4">
@@ -547,7 +630,7 @@ export function WatchView({
             <div className="relative aspect-video w-full bg-black">
               <iframe
                 ref={iframeRef}
-                key={`${video.id}-${preferences.loopVideo ? 'loop' : 'once'}-${video.startSeconds ?? 0}`}
+                key={`${video.id}-${preferences.loopVideo ? 'loop' : 'once'}-${effectiveSubtitleLang}-${subtitleStartSec}`}
                 src={embedUrl}
                 title={video.title}
                 onLoad={handleIframeLoad}
@@ -578,11 +661,12 @@ export function WatchView({
                   </label>
                   <select
                     id="video-subtitle-lang"
-                    value={preferences.subtitleLang}
+                    value={effectiveSubtitleLang}
                     onChange={(e) => handleSubtitleChange(e.target.value)}
-                    className="bg-transparent text-xs text-[#1D1D1F] focus:outline-none cursor-pointer"
+                    disabled={loadingCaptionLangs && videoCaptionLangs.length === 0}
+                    className="max-w-[165px] bg-transparent text-xs text-[#1D1D1F] focus:outline-none cursor-pointer"
                   >
-                    {SUBTITLE_LANGUAGES.map((lang) => (
+                    {subtitleOptions.map((lang) => (
                       <option key={lang.code} value={lang.code}>
                         {lang.label}
                       </option>
@@ -612,14 +696,6 @@ export function WatchView({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSwitchToAudio(video, currentTime)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-xs font-medium text-[#48484A] hover:bg-[#F5F5F7] hover:text-[#1D1D1F] transition-colors"
-                >
-                  <Headphones className="h-3.5 w-3.5 text-[#A52A2A]" aria-hidden="true" />
-                  <span>Audio Mode</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => onUpdatePreferences({ loopVideo: !preferences.loopVideo })}
@@ -678,14 +754,37 @@ export function WatchView({
                   <span className="tabular-nums">{video.views}</span>
                 </>
               )}
-              {video.published && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>{video.published}</span>
-                </>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>{video.category}</span>
+              {(() => {
+                const relative =
+                  video.published &&
+                  /(ago|day|week|month|year|hour|minute|streamed|premiered|\d{4})/i.test(
+                    video.published
+                  )
+                    ? video.published
+                    : null;
+                let formattedExact: string | null = null;
+                if (videoUploadDate) {
+                  const parsed = new Date(`${videoUploadDate}T00:00:00Z`);
+                  if (!Number.isNaN(parsed.getTime())) {
+                    formattedExact = parsed.toLocaleDateString('en-US', {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                      timeZone: 'UTC',
+                    });
+                  }
+                }
+                const combined =
+                  formattedExact && relative
+                    ? `${formattedExact} (${relative})`
+                    : formattedExact || relative;
+                return combined ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{combined}</span>
+                  </>
+                ) : null;
+              })()}
             </p>
           </div>
 
@@ -909,199 +1008,270 @@ export function WatchView({
           </div>
         </div>
 
-        {/* Right Side Panel: Queue Only (Coming Up Next + Drag/Paste Link + Copy Link) */}
-        <aside className="space-y-3.5 rounded-2xl border border-black/[0.08] bg-white p-4 shadow-xs self-start">
-          <div className="flex items-center justify-between border-b border-black/[0.07] pb-3">
-            <div>
-              <h2 className="text-base font-bold tracking-tight text-[#1D1D1F]">
-                Up Next
-              </h2>
-              <p className="mt-1 text-[11px] text-[#6E6E73]">
+        {/* Right Side Panel: Queue & Synced Lyrics Tabs (same experience as Audio player) */}
+        <aside className="flex flex-col space-y-3.5 rounded-2xl border border-black/[0.08] bg-white p-4 shadow-xs self-start w-full">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.07] pb-3">
+            <div className="inline-flex items-center gap-1 rounded-xl bg-[#F5F5F7] p-1 border border-black/[0.07]">
+              <button
+                type="button"
+                onClick={() => setSideTab('lyrics')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  sideTab === 'lyrics'
+                    ? 'bg-[#A52A2A] text-white shadow-xs'
+                    : 'text-[#48484A] hover:text-[#1D1D1F]'
+                }`}
+              >
+                <Mic2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Lyrics</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSideTab('queue')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  sideTab === 'queue'
+                    ? 'bg-[#A52A2A] text-white shadow-xs'
+                    : 'text-[#48484A] hover:text-[#1D1D1F]'
+                }`}
+              >
+                <ListMusic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Queue ({queue.length})</span>
+              </button>
+            </div>
+
+            {sideTab === 'queue' && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdatePreferences({ autoplayNext: !preferences.autoplayNext })
+                }
+                className="text-xs font-semibold text-[#A52A2A] hover:underline shrink-0 whitespace-nowrap"
+              >
+                Autoplay: {preferences.autoplayNext ? 'On' : 'Off'}
+              </button>
+            )}
+          </div>
+
+          {sideTab === 'lyrics' ? (
+            <LyricsPanel
+              track={video}
+              currentTime={currentTime}
+              onSeek={(sec) => {
+                sendPlayerCommand('seekTo', [sec, true]);
+                setCurrentTime(sec);
+                onTimeChange?.(sec);
+              }}
+              active={sideTab === 'lyrics'}
+              showGoogleLink
+              className="max-h-[520px] xl:max-h-[600px]"
+            />
+          ) : (
+            <>
+              <p className="text-[11px] text-[#6E6E73]">
                 {isUsingQueue
                   ? `${queue.length} queued · drag rows to reorder`
                   : 'Suggested next videos'}
               </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdatePreferences({ autoplayNext: !preferences.autoplayNext })
-              }
-              className="text-xs font-semibold text-[#A52A2A] hover:underline shrink-0"
-            >
-              Autoplay: {preferences.autoplayNext ? 'On' : 'Off'}
-            </button>
-          </div>
 
-          {/* Drag-or-Paste YouTube Link Drop Zone */}
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsLinkDragActive(true);
-            }}
-            onDragLeave={() => setIsLinkDragActive(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsLinkDragActive(false);
-              const dropped =
-                e.dataTransfer.getData('text/uri-list') ||
-                e.dataTransfer.getData('text/plain');
-              if (dropped) {
-                void handleAddDroppedOrPastedLink(dropped);
-              }
-            }}
-            className={`rounded-xl border p-2.5 transition-colors ${
-              isLinkDragActive
-                ? 'border-[#A52A2A] bg-[#FAF1F1]'
-                : 'border-dashed border-black/[0.14] bg-[#F5F5F7]'
-            }`}
-          >
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleAddDroppedOrPastedLink(quickQueueLink);
-              }}
-              className="flex items-center gap-2"
-            >
-              <Link2 className="h-4 w-4 shrink-0 text-[#86868B]" aria-hidden="true" />
-              <input
-                type="text"
-                value={quickQueueLink}
-                onChange={(e) => setQuickQueueLink(e.target.value)}
-                placeholder="Paste video, YT or Spotify playlist link..."
-                className="min-w-0 flex-1 bg-transparent text-xs text-[#1D1D1F] placeholder:text-[#86868B] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={isAddingLink || !quickQueueLink.trim()}
-                className="shrink-0 rounded-lg bg-[#A52A2A] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#8B2020] disabled:opacity-40 transition-colors"
+              {/* Drag-or-Paste YouTube Link Drop Zone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsLinkDragActive(true);
+                }}
+                onDragLeave={() => setIsLinkDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsLinkDragActive(false);
+                  const dropped =
+                    e.dataTransfer.getData('text/uri-list') ||
+                    e.dataTransfer.getData('text/plain');
+                  if (dropped) {
+                    void handleAddDroppedOrPastedLink(dropped);
+                  }
+                }}
+                className={`rounded-xl border p-2.5 transition-colors ${
+                  isLinkDragActive
+                    ? 'border-[#A52A2A] bg-[#FAF1F1]'
+                    : 'border-dashed border-black/[0.14] bg-[#F5F5F7]'
+                }`}
               >
-                {isAddingLink ? '...' : 'Add'}
-              </button>
-            </form>
-          </div>
-
-          {queue.length > 0 && (
-            <button
-              type="button"
-              onClick={onPlayNext}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] px-3 py-2 text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.06] transition-colors"
-            >
-              <Play className="h-3.5 w-3.5 fill-current text-[#A52A2A]" aria-hidden="true" />
-              <span>Play Next in Queue</span>
-            </button>
-          )}
-
-          <div className="space-y-1.5 max-h-[620px] overflow-y-auto pr-0.5">
-            {upNextItems.length === 0 ? (
-              <p className="py-8 text-center text-sm text-[#6E6E73]">
-                No videos queued yet. Paste or drag a YouTube link above.
-              </p>
-            ) : (
-              upNextItems.map((item, idx) => (
-                <div
-                  key={item.id}
-                  draggable={isUsingQueue}
-                  onDragStart={() => {
-                    if (isUsingQueue) setDragIndex(idx);
-                  }}
-                  onDragOver={(e) => {
-                    if (!isUsingQueue || dragIndex === null) return;
+                <form
+                  onSubmit={(e) => {
                     e.preventDefault();
-                    setDragOverIndex(idx);
+                    void handleAddDroppedOrPastedLink(quickQueueLink);
                   }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (isUsingQueue && dragIndex !== null && dragIndex !== idx) {
-                      onReorderQueue(dragIndex, idx);
-                    }
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  className={`group flex items-start gap-2 rounded-xl border p-1.5 transition-colors ${
-                    dragOverIndex === idx && dragIndex !== idx
-                      ? 'border-[#A52A2A] bg-[#FAF1F1]'
-                      : 'border-transparent hover:bg-[#F5F5F7]'
-                  }`}
+                  className="flex items-center gap-2"
                 >
-                  {isUsingQueue && (
-                    <div
-                      aria-hidden="true"
-                      className="mt-5 shrink-0 cursor-grab text-[#C7C7CC] group-hover:text-[#6E6E73]"
-                    >
-                      <GripVertical className="h-4 w-4" />
-                    </div>
-                  )}
-
+                  <Link2 className="h-4 w-4 shrink-0 text-[#86868B]" aria-hidden="true" />
+                  <input
+                    type="text"
+                    value={quickQueueLink}
+                    onChange={(e) => setQuickQueueLink(e.target.value)}
+                    placeholder="Paste video, YT or Spotify playlist link..."
+                    className="min-w-0 flex-1 bg-transparent text-xs text-[#1D1D1F] placeholder:text-[#86868B] focus:outline-none"
+                  />
                   <button
-                    type="button"
-                    onClick={() => onPlayVideo(item)}
-                    className="w-28 shrink-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A]"
-                    aria-label={`Play ${item.title}`}
+                    type="submit"
+                    disabled={isAddingLink || !quickQueueLink.trim()}
+                    className="shrink-0 rounded-lg bg-[#A52A2A] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#8B2020] disabled:opacity-40 transition-colors"
                   >
-                    <VideoThumbnail
-                      src={item.thumbnail}
-                      alt={item.title}
-                      duration={item.duration}
-                    />
+                    {isAddingLink ? '...' : 'Add'}
                   </button>
+                </form>
+              </div>
 
-                  <div className="min-w-0 flex-1 py-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onPlayVideo(item)}
-                      className="text-left focus-visible:outline-none focus-visible:underline"
+              {queue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onPlayNext}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] px-3 py-2 text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.06] transition-colors"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current text-[#A52A2A]" aria-hidden="true" />
+                  <span>Play Next in Queue</span>
+                </button>
+              )}
+
+              <div className="space-y-1.5 max-h-[540px] overflow-y-auto pr-0.5">
+                {upNextItems.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-[#6E6E73]">
+                    No videos queued yet. Paste or drag a YouTube link above.
+                  </p>
+                ) : (
+                  upNextItems.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      draggable={isUsingQueue}
+                      onDragStart={() => {
+                        if (isUsingQueue) setDragIndex(idx);
+                      }}
+                      onDragOver={(e) => {
+                        if (!isUsingQueue || dragIndex === null) return;
+                        e.preventDefault();
+                        setDragOverIndex(idx);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (isUsingQueue && dragIndex !== null && dragIndex !== idx) {
+                          onReorderQueue(dragIndex, idx);
+                        }
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      className={`group flex items-start gap-2 rounded-xl border p-1.5 transition-colors ${
+                        dragOverIndex === idx && dragIndex !== idx
+                          ? 'border-[#A52A2A] bg-[#FAF1F1]'
+                          : 'border-transparent hover:bg-[#F5F5F7]'
+                      }`}
                     >
-                      <h3 className="line-clamp-2 text-[13px] font-semibold leading-snug text-[#1D1D1F] group-hover:text-[#A52A2A] transition-colors">
-                        {item.title}
-                      </h3>
-                    </button>
-                    <p className="mt-0.5 truncate text-xs text-[#6E6E73]">{item.channel}</p>
+                      {isUsingQueue && (
+                        <div
+                          aria-hidden="true"
+                          className="mt-5 shrink-0 cursor-grab text-[#C7C7CC] group-hover:text-[#6E6E73]"
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </div>
+                      )}
 
-                    <div className="mt-1.5 flex items-center gap-3 text-[11px] text-[#6E6E73]">
                       <button
                         type="button"
-                        onClick={() =>
-                          void handleCopyVideoUrl(item.id, 'Copied link to clipboard.')
-                        }
-                        aria-label={`Copy link for ${item.title}`}
-                        className="inline-flex items-center gap-1 hover:text-[#1D1D1F] transition-colors"
+                        onClick={() => onPlayVideo(item)}
+                        className="w-24 sm:w-28 shrink-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A]"
+                        aria-label={`Play ${item.title}`}
                       >
-                        <Copy className="h-3 w-3" aria-hidden="true" />
-                        <span>Copy</span>
+                        <VideoThumbnail
+                          src={item.thumbnail}
+                          alt={item.title}
+                          duration={item.duration}
+                        />
                       </button>
 
-                      {!isUsingQueue ? (
+                      <div className="min-w-0 flex-1 py-0.5">
                         <button
                           type="button"
-                          onClick={() => onAddToQueue(item)}
-                          className="inline-flex items-center gap-1 hover:text-[#1D1D1F] transition-colors"
+                          onClick={() => onPlayVideo(item)}
+                          className="text-left focus-visible:outline-none focus-visible:underline"
                         >
-                          <ListPlus className="h-3 w-3" aria-hidden="true" />
-                          <span>Queue</span>
+                          <h3 className="line-clamp-2 text-[13px] font-semibold leading-snug text-[#1D1D1F] group-hover:text-[#A52A2A] transition-colors">
+                            {item.title}
+                          </h3>
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setQueueItemToRemove(item)}
-                          aria-label={`Remove ${item.title} from queue`}
-                          className="inline-flex items-center gap-1 hover:text-[#A52A2A] transition-colors"
-                        >
-                          <Trash2 className="h-3 w-3" aria-hidden="true" />
-                          <span>Remove</span>
-                        </button>
-                      )}
+                        <p className="mt-0.5 truncate text-xs text-[#6E6E73]">{item.channel}</p>
+
+                        <div className="mt-1.5 flex items-center gap-3 text-[11px] text-[#6E6E73]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyVideoUrl(item.id, 'Copied link to clipboard.')
+                            }
+                            aria-label={`Copy link for ${item.title}`}
+                            className="inline-flex items-center gap-1 hover:text-[#1D1D1F] transition-colors"
+                          >
+                            <Copy className="h-3 w-3" aria-hidden="true" />
+                            <span>Copy</span>
+                          </button>
+
+                          {!isUsingQueue ? (
+                            <button
+                              type="button"
+                              onClick={() => onAddToQueue(item)}
+                              className="inline-flex items-center gap-1 hover:text-[#1D1D1F] transition-colors"
+                            >
+                              <ListPlus className="h-3 w-3" aria-hidden="true" />
+                              <span>Queue</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setQueueItemToRemove(item)}
+                              aria-label={`Remove ${item.title} from queue`}
+                              className="inline-flex items-center gap-1 hover:text-[#A52A2A] transition-colors"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+                  ))
+                )}
+              </div>
+            </>
+          )}
         </aside>
+      </div>
+
+      {/* Floating split quick switch to Audio Card or Bottom Bar */}
+      <div
+        role="group"
+        aria-label="Switch to audio mode"
+        className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-30 inline-flex items-center rounded-full bg-[#A52A2A] p-1 text-white shadow-lg shadow-[#A52A2A]/30"
+      >
+        <button
+          type="button"
+          onClick={() => onSwitchToAudio(video, currentTime, 'card')}
+          aria-label="Open as Audio Card"
+          title="Open Audio Card"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 active:bg-white/25 transition-colors"
+        >
+          <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Audio Card</span>
+        </button>
+        <span className="h-5 w-px bg-white/25 shrink-0" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => onSwitchToAudio(video, currentTime, 'bar')}
+          aria-label="Minimize to Bottom Audio Bar"
+          title="Switch to Bottom Audio Bar"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 active:bg-white/25 transition-colors"
+        >
+          <PanelBottom className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Bottom Bar</span>
+        </button>
       </div>
 
       <ConfirmDialog
