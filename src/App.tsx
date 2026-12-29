@@ -207,9 +207,18 @@ export default function App() {
       showToast('YouTube account connected.');
       await loadRecommendationsForToken(accessToken);
     } catch (err) {
+      console.error('YouTube sign-in failed:', err);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
       const message = err instanceof Error ? err.message : '';
       if (!message.includes('popup-closed-by-user')) {
-        setLinkedError('Could not connect your Google account. Please try again.');
+        setLinkedError(
+          code
+            ? `Could not connect your Google account (${code}). Please try again.`
+            : `Could not connect your Google account${message ? `: ${message}` : '. Please try again.'}`
+        );
       }
     } finally {
       setIsAuthLoading(false);
@@ -528,7 +537,6 @@ export default function App() {
   }, [showToast]);
 
   const handlePlayNext = useCallback(() => {
-    // 1. Jika masih ada isi di Queue, selalu ambil dari Queue dulu
     if (queue.length > 0) {
       const candidatePool = queue.filter((item) => item.id !== currentVideo?.id);
       if (candidatePool.length > 0) {
@@ -542,7 +550,6 @@ export default function App() {
       }
     }
 
-    // 2. Jika Queue sudah habis, tentukan berdasarkan mode asal (Library vs Home)
     if (playbackOrigin === 'library') {
       const pool =
         libraryPoolRef.current.length > 0
@@ -551,7 +558,6 @@ export default function App() {
           ? bookmarks
           : CURATED_VIDEOS;
 
-      // Utamakan video/lagu lain dengan kategori atau channel yang sama (related random)
       const related = pool.filter(
         (item) =>
           item.id !== currentVideo?.id &&
@@ -567,7 +573,6 @@ export default function App() {
       return;
     }
 
-    // 3. Mode Home (atau default): next random dari feed Home / curated
     const homePool = [
       ...(feedByCategory[selectedCategory] ?? []),
       ...(linkedData?.recommendedVideos ?? []),
@@ -1096,7 +1101,6 @@ export default function App() {
   };
 
   const handleNavigate = (view: ActiveView) => {
-    // Keep any playing video alive in the bottom mini audio bar when leaving WatchView
     if (activeView === 'watch' && view !== 'watch' && currentVideo) {
       const exactTime = Math.max(
         0,
@@ -1157,7 +1161,6 @@ export default function App() {
       seen.add(item.id);
       merged.push(item);
     }
-    // Soft-prioritize "- Topic" / Art Tracks on Music category while keeping live/cover/indie tracks
     return selectedCategory === 'Music' ? prioritizeMusicTracks(merged) : merged;
   }, [selectedCategory, feedByCategory, accountVideosForCategory]);
 
@@ -1176,16 +1179,11 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const linkedSummary = linkedData
-    ? `${linkedData.subscriptions.length} subs · ${linkedData.likedVideos.length} likes`
-    : undefined;
-
   const hasMiniDock = Boolean(audioTrack && activeView !== 'watch');
   const isTheaterCollapsed = activeView === 'watch' && preferences.theaterMode;
 
   return (
     <div className="app-cinema-bg flex min-h-screen text-[#1D1D1F]">
-      {/* Apple Music–style Fixed Sidebar + Mobile/Theater Drawer */}
       <Sidebar
         activeView={activeView}
         queueCount={queue.length}
@@ -1200,7 +1198,6 @@ export default function App() {
         onOpenBatchModal={() => setIsBatchModalOpen(true)}
       />
 
-      {/* Main Content Workspace beside the Sidebar */}
       <div
         className={`flex min-w-0 flex-1 flex-col transition-all ${
           isTheaterCollapsed ? 'lg:pl-0' : 'lg:pl-[244px]'
@@ -1239,7 +1236,6 @@ export default function App() {
         <main className={`flex-1 ${hasMiniDock ? 'pb-24' : ''}`}>
           {activeView === 'home' && (
             <div className="mx-auto max-w-[1440px] space-y-6 px-4 py-5 sm:px-6 lg:px-8 pb-16">
-              {/* YouTube-style Category Chips */}
               <div
                 role="tablist"
                 aria-label="Content categories"
@@ -1295,7 +1291,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Live Search Results or YouTube-style Home Video Feed */}
               {submittedQuery ? (
                 <section aria-label="YouTube search results" className="space-y-5">
                   <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.08] pb-3">
@@ -1406,7 +1401,6 @@ export default function App() {
                 </section>
               ) : (
                 <>
-                  {/* Personalized Account Feed (when signed in to Google/YouTube) */}
                   {authUser && isLoadingLinked && !linkedData && (
                     <div className="flex items-center gap-2.5 text-sm text-[#48484A]">
                       <Loader2 className="h-4 w-4 animate-spin text-[#A52A2A]" aria-hidden="true" />
@@ -1443,7 +1437,6 @@ export default function App() {
                     </section>
                   )}
 
-                  {/* Main YouTube-style Responsive Video Grid (20-50 recommendations) */}
                   <section aria-label="Home video feed" className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
@@ -1514,7 +1507,6 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* Apple Music–style Music & Podcasts Square Shelf */}
                   {selectedCategory === 'All' && (
                     <ContentCarousel
                       title="Music & Podcasts"
@@ -1699,11 +1691,11 @@ export default function App() {
               <span className="font-brand text-sm font-extrabold text-[#1D1D1F]">ssup</span>
               <span>· made with love to hit play your way · © 2026 nabilaluth</span>
             </p>
+            <PWAInstallButton variant="footer" />
           </div>
         </footer>
       </div>
 
-      {/* Persistent Apple Music–style Bottom Audio Dock */}
       {hasMiniDock && audioTrack && (
         <MiniAudioPlayer
           track={audioTrack}
