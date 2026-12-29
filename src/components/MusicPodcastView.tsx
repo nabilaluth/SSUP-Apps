@@ -441,25 +441,25 @@ export function MusicPodcastView({
           aria-modal="true"
           aria-label={`Now playing: ${spotlight.title}`}
           onClick={() => onSetPopupOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md p-4 sm:p-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md p-3 sm:p-6 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90vh] w-full max-w-5xl overflow-hidden rounded-3xl border border-black/[0.1] bg-white shadow-2xl grid grid-cols-1 md:grid-cols-[360px_minmax(0,1fr)]"
+            className="relative my-auto max-h-[92vh] w-full max-w-5xl overflow-y-auto md:overflow-hidden rounded-3xl border border-black/[0.1] bg-white shadow-2xl grid grid-cols-1 md:grid-cols-[360px_minmax(0,1fr)]"
           >
             <button
               type="button"
               onClick={() => onSetPopupOpen(false)}
               aria-label="Close audio player pop-up"
-              className="absolute right-4 top-4 z-10 rounded-full bg-white/80 p-2 text-[#6E6E73] backdrop-blur hover:bg-black/[0.08] hover:text-[#1D1D1F] transition-colors"
+              className="sticky md:absolute right-3 top-3 md:right-4 md:top-4 z-20 ml-auto md:ml-0 mt-3 mr-3 md:mt-0 md:mr-0 rounded-full bg-white/95 p-2 text-[#6E6E73] shadow-xs ring-1 ring-black/[0.08] backdrop-blur hover:bg-black/[0.08] hover:text-[#1D1D1F] transition-colors"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
 
             {/* Left Column: Cover Art & Apple Music Controls */}
-            <div className="flex flex-col justify-between gap-4 bg-gradient-to-b from-[#FAF1F1] via-white to-[#F5F5F7] p-6 border-b md:border-b-0 md:border-r border-black/[0.07]">
-              <div className="space-y-4">
-                <div className="mx-auto w-full max-w-[260px] aspect-square overflow-hidden rounded-2xl border border-black/[0.08] bg-[#F5F5F7] shadow-xl shadow-black/15">
+            <div className="flex flex-col justify-between gap-4 bg-gradient-to-b from-[#FAF1F1] via-white to-[#F5F5F7] p-5 sm:p-6 pt-2 md:pt-6 border-b md:border-b-0 md:border-r border-black/[0.07]">
+              <div className="space-y-3 sm:space-y-4">
+                <div className="mx-auto w-full max-w-[180px] sm:max-w-[260px] aspect-square overflow-hidden rounded-2xl border border-black/[0.08] bg-[#F5F5F7] shadow-xl shadow-black/15">
                   <img
                     src={getSafeThumbnailUrl(spotlight.coverArt || spotlight.thumbnail)}
                     alt={spotlight.title}
@@ -472,10 +472,10 @@ export function MusicPodcastView({
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[#A52A2A]">
                     {spotlight.mediaFormat === 'podcast' ? 'Podcast' : 'Now Playing'} · Ad-Free
                   </p>
-                  <h2 className="text-lg font-bold tracking-tight text-[#1D1D1F] line-clamp-2">
+                  <h2 className="text-base sm:text-lg font-bold tracking-tight text-[#1D1D1F] line-clamp-2">
                     {spotlight.title}
                   </h2>
-                  <p className="text-sm text-[#6E6E73] truncate">{spotlight.channel}</p>
+                  <p className="text-xs sm:text-sm text-[#6E6E73] truncate">{spotlight.channel}</p>
                 </div>
               </div>
 
@@ -636,13 +636,13 @@ export function MusicPodcastView({
             </div>
 
             {/* Right Column: Tabs for Lyrics & Queue */}
-            <div className="flex flex-col max-h-[60vh] md:max-h-[82vh] p-5 sm:p-6 pr-12">
-              <div className="flex items-center justify-between gap-3 border-b border-black/[0.08] pb-3">
-                <div className="inline-flex items-center gap-1 rounded-xl bg-[#F5F5F7] p-1 border border-black/[0.07]">
+            <div className="flex flex-col min-h-[260px] max-h-[46vh] md:max-h-[82vh] p-4 sm:p-6 md:pr-14">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.08] pb-3">
+                <div className="inline-flex items-center gap-1 rounded-xl bg-[#F5F5F7] p-1 border border-black/[0.07] shrink-0">
                   <button
                     type="button"
                     onClick={() => setActiveTab('lyrics')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                       activeTab === 'lyrics'
                         ? 'bg-[#A52A2A] text-white shadow-xs'
                         : 'text-[#48484A] hover:text-[#1D1D1F]'
@@ -654,7 +654,7 @@ export function MusicPodcastView({
                   <button
                     type="button"
                     onClick={() => setActiveTab('queue')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                       activeTab === 'queue'
                         ? 'bg-[#A52A2A] text-white shadow-xs'
                         : 'text-[#48484A] hover:text-[#1D1D1F]'
@@ -672,7 +672,7 @@ export function MusicPodcastView({
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-xs font-medium text-[#1D1D1F] hover:border-[#A52A2A] hover:text-[#A52A2A] transition-colors"
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#1D1D1F] hover:border-[#A52A2A] hover:text-[#A52A2A] transition-colors"
                   >
                     <span>Google</span>
                     <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -681,7 +681,7 @@ export function MusicPodcastView({
               </div>
 
               {activeTab === 'lyrics' ? (
-                <div className="mt-4 flex flex-col flex-1 min-h-0">
+                <div className="mt-3 flex flex-col flex-1 min-h-0">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs text-[#6E6E73]">
                       {lyrics.loading
@@ -694,7 +694,7 @@ export function MusicPodcastView({
                           : `Subtitles via YouTube (${lyricsLang.toUpperCase()})`
                         : 'Automatic lyrics lookup & YouTube subtitle fallback'}
                     </p>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <select
                         aria-label="Lyrics source"
                         value={lyricsSourcePref}
@@ -721,14 +721,14 @@ export function MusicPodcastView({
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto pr-2">
+                  <div className="flex-1 overflow-y-auto pr-1.5">
                     {lyrics.loading ? (
-                      <div className="flex items-center justify-center gap-2 py-16 text-sm text-[#6E6E73]">
+                      <div className="flex items-center justify-center gap-2 py-12 text-sm text-[#6E6E73]">
                         <Loader2 className="h-4 w-4 animate-spin text-[#A52A2A]" aria-hidden="true" />
                         <span>Loading lyrics...</span>
                       </div>
                     ) : lyrics.lines.length === 0 ? (
-                      <div className="py-12 text-center space-y-2">
+                      <div className="py-10 text-center space-y-2">
                         <Mic2 className="mx-auto h-8 w-8 text-[#C7C7CC]" aria-hidden="true" />
                         <p className="text-xs text-[#6E6E73]">
                           {lyrics.unavailableReason || 'No lyrics or subtitles found for this track.'}
@@ -754,12 +754,12 @@ export function MusicPodcastView({
                               <span className="w-11 shrink-0 font-mono text-[11px] tabular-nums text-[#86868B]">
                                 {formatDuration(line.start)}
                               </span>
-                              <span className="text-base leading-relaxed">{line.text}</span>
+                              <span className="text-sm sm:text-base leading-relaxed">{line.text}</span>
                             </button>
                           ) : (
                             <p
                               key={idx}
-                              className="px-3 py-1 text-base leading-relaxed text-[#48484A]"
+                              className="px-3 py-1 text-sm sm:text-base leading-relaxed text-[#48484A]"
                             >
                               {line.text}
                             </p>
@@ -770,9 +770,9 @@ export function MusicPodcastView({
                   </div>
                 </div>
               ) : (
-                <div className="mt-4 flex-1 overflow-y-auto pr-2 space-y-1.5">
+                <div className="mt-3 flex-1 overflow-y-auto pr-1.5 space-y-1.5">
                   {queue.length === 0 ? (
-                    <div className="py-16 text-center space-y-2">
+                    <div className="py-12 text-center space-y-2">
                       <ListMusic className="mx-auto h-8 w-8 text-[#C7C7CC]" aria-hidden="true" />
                       <p className="text-sm font-medium text-[#1D1D1F]">Your queue is empty</p>
                       <p className="text-xs text-[#6E6E73]">
