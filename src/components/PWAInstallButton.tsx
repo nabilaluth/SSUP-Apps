@@ -26,8 +26,8 @@ export function PWAInstallButton({
   const isAndroid =
     typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
 
-  // Hide on Android and when the app cannot be installed
-  if (isAndroid || isInstalled || (!isInstallable && !isIOS)) {
+  // Hide compact icon button completely, and hide install control on Android or when unavailable
+  if (variant === 'compact' || isAndroid || isInstalled || (!isInstallable && !isIOS)) {
     return null;
   }
 
@@ -42,9 +42,7 @@ export function PWAInstallButton({
   const label = isInstallable ? 'Install App' : 'Add to Home Screen';
 
   const buttonClasses =
-    variant === 'compact'
-      ? 'inline-flex items-center justify-center rounded-full border border-black/[0.08] bg-[#F5F5F7] p-2 text-[#48484A] hover:bg-black/[0.06] hover:text-[#1D1D1F] transition-colors'
-      : variant === 'footer'
+    variant === 'footer'
       ? 'inline-flex items-center gap-1.5 font-medium text-[#48484A] hover:text-[#A52A2A] transition-colors'
       : 'flex w-full items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-white px-3 py-2 text-xs font-semibold text-[#1D1D1F] shadow-xs hover:bg-black/[0.04] transition-colors';
 
@@ -62,7 +60,7 @@ export function PWAInstallButton({
         ) : (
           <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#A52A2A]" aria-hidden="true" />
         )}
-        {variant !== 'compact' && <span>{label}</span>}
+        <span>{label}</span>
       </button>
 
       {showGuide && isIOS && (
