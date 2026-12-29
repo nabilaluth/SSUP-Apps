@@ -1004,11 +1004,11 @@ export default function App() {
                       <h1 className="text-xl font-bold tracking-tight text-[#1D1D1F] sm:text-2xl">
                         Search results for &ldquo;{submittedQuery}&rdquo;
                       </h1>
-                      <p className="mt-0.5 text-xs text-[#6E6E73]">
-                        {isSearching
-                          ? 'Searching YouTube (Shorts automatically excluded)...'
-                          : `${filteredHomeVideos.length} full-length video(s) found · Zero Shorts`}
-                      </p>
+                      {isSearching && (
+                        <p className="mt-0.5 text-xs text-[#6E6E73]">
+                          Searching YouTube...
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 shadow-xs">
@@ -1384,7 +1384,7 @@ export default function App() {
             <p className="flex flex-wrap items-center gap-1.5">
               <Heart className="h-3.5 w-3.5 fill-[#A52A2A] text-[#A52A2A]" aria-hidden="true" />
               <span className="font-brand text-sm font-extrabold text-[#1D1D1F]">ssup</span>
-              <span>· Ad-free YouTube, music &amp; podcasts · Zero Shorts · Subtitles, speed &amp; quality controls</span>
+              <span>· made with love by nabila</span>
             </p>
             <button
               type="button"
@@ -1425,13 +1425,13 @@ export default function App() {
           }}
           onOpenVideo={() => handleSwitchAudioToVideo(audioTrack)}
           onClose={() => {
-          setIsAudioPopupOpen(false);
-          setIsAudioPlaying(false);
-          setAudioTrack(null);
-          audioTimeRef.current = 0;
-          setAudioCurrentTime(0);
-          setAudioDuration(0);
-        }}
+            setIsAudioPopupOpen(false);
+            setIsAudioPlaying(false);
+            setAudioTrack(null);
+            audioTimeRef.current = 0;
+            setAudioCurrentTime(0);
+            setAudioDuration(0);
+          }}
           onStateChange={setIsAudioPlaying}
         />
       )}
