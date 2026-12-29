@@ -217,14 +217,13 @@ const ALLOWED_SPONSOR_CATEGORIES = new Set([
   'selfpromo',
 ]);
 
-async function createServer() {
-  const app = express();
-  app.disable('x-powered-by');
-  app.use(express.json({ limit: '100kb' }));
+export const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '100kb' }));
 
-  app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok' });
-  });
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ status: 'ok' });
+});
 
   app.get('/api/search', async (req: Request, res: Response) => {
     const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -1379,6 +1378,7 @@ async function createServer() {
     });
   });
 
+  async function startLocalServer() {
   const distIndex = path.resolve(__dirname, 'dist/index.html');
   const useViteDev = process.env.NODE_ENV !== 'production' && !fs.existsSync(distIndex);
   if (useViteDev) {
@@ -1401,7 +1401,11 @@ async function createServer() {
   });
 }
 
-createServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startLocalServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+
+export default app;
