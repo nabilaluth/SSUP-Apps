@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, Share, Smartphone, X } from 'lucide-react';
+import { Download, MonitorDown, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -26,8 +26,8 @@ export function PWAInstallButton({
   const isAndroid =
     typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
 
-  // Hide compact icon button completely, and hide install control on Android or when unavailable
-  if (variant === 'compact' || isAndroid || isInstalled || (!isInstallable && !isIOS)) {
+  // Hanya sembunyikan jika sudah ter-install sebagai aplikasi atau di Android
+  if (isAndroid || isInstalled) {
     return null;
   }
 
@@ -42,7 +42,9 @@ export function PWAInstallButton({
   const label = isInstallable ? 'Install App' : 'Add to Home Screen';
 
   const buttonClasses =
-    variant === 'footer'
+    variant === 'compact'
+      ? 'inline-flex h-9 w-9 items-center justify-center rounded-lg border border-black/[0.08] bg-white text-[#48484A] shadow-xs hover:bg-black/[0.04] hover:text-[#A52A2A] transition-colors'
+      : variant === 'footer'
       ? 'inline-flex items-center gap-1.5 font-medium text-[#48484A] hover:text-[#A52A2A] transition-colors'
       : 'flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-white px-4 text-sm font-semibold text-[#1D1D1F] shadow-xs hover:bg-black/[0.04] transition-colors';
 
@@ -57,13 +59,15 @@ export function PWAInstallButton({
       >
         {isInstallable ? (
           <Download className="h-4 w-4 shrink-0 text-[#A52A2A]" aria-hidden="true" />
+        ) : variant === 'compact' ? (
+          <MonitorDown className="h-4 w-4 shrink-0" aria-hidden="true" />
         ) : (
           <Smartphone className="h-4 w-4 shrink-0 text-[#A52A2A]" aria-hidden="true" />
         )}
-        <span>{label}</span>
+        {variant !== 'compact' && <span>{label}</span>}
       </button>
 
-      {showGuide && isIOS && (
+      {showGuide && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
           role="dialog"
@@ -80,7 +84,7 @@ export function PWAInstallButton({
                 id="pwa-guide-title"
                 className="text-base font-bold tracking-tight text-[#1D1D1F]"
               >
-                Add to Home Screen
+                Install ssup
               </h2>
               <button
                 type="button"
@@ -92,21 +96,43 @@ export function PWAInstallButton({
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#1D1D1F]">
-              <Share className="h-4 w-4 text-[#A52A2A]" aria-hidden="true" />
-              <span>iPhone &amp; iPad (Safari)</span>
-            </div>
-            <ol className="list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-[#48484A]">
-              <li>
-                Tap the <strong>Share</strong> button in Safari&apos;s toolbar.
-              </li>
-              <li>
-                Choose <strong>Add to Home Screen</strong>.
-              </li>
-              <li>
-                Tap <strong>Add</strong>.
-              </li>
-            </ol>
+            {isIOS ? (
+              <>
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#1D1D1F]">
+                  <Share className="h-4 w-4 text-[#A52A2A]" aria-hidden="true" />
+                  <span>iPhone &amp; iPad (Safari)</span>
+                </div>
+                <ol className="list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-[#48484A]">
+                  <li>
+                    Tap the <strong>Share</strong> button in Safari&apos;s toolbar.
+                  </li>
+                  <li>
+                    Choose <strong>Add to Home Screen</strong>.
+                  </li>
+                  <li>
+                    Tap <strong>Add</strong>.
+                  </li>
+                </ol>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#1D1D1F]">
+                  <MonitorDown className="h-4 w-4 text-[#A52A2A]" aria-hidden="true" />
+                  <span>Desktop (Chrome / Edge / Brave)</span>
+                </div>
+                <ol className="list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-[#48484A]">
+                  <li>
+                    Click the menu icon (<strong>⋮</strong> or <strong>⋯</strong>) in the top-right corner of your browser.
+                  </li>
+                  <li>
+                    Select <strong>Cast, save, and share</strong> → <strong>Install page as app…</strong> (or <strong>Install ssup</strong>).
+                  </li>
+                  <li>
+                    Confirm by clicking <strong>Install</strong>.
+                  </li>
+                </ol>
+              </>
+            )}
 
             <button
               type="button"
