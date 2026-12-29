@@ -87,6 +87,7 @@ export default function App() {
 
   const [currentVideo, setCurrentVideo] = useState<VideoItem | null>(null);
   const [audioTrack, setAudioTrack] = useState<VideoItem | null>(null);
+  const [isAudioPopupOpen, setIsAudioPopupOpen] = useState(false);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [isAudioMuted, setIsAudioMuted] = useState(false);
   const [audioCurrentTime, setAudioCurrentTime] = useState(0);
