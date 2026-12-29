@@ -53,6 +53,7 @@ import {
 import {
   fetchLinkedPlaylistVideos,
   fetchLinkedYouTubeData,
+  getCachedLinkedYouTubeData,
   getInMemoryAccessToken,
   initYouTubeAuth,
   signInWithYouTube,
@@ -122,7 +123,7 @@ export default function App() {
   const [playlists, setPlaylists] = useState<CustomPlaylist[]>(() => loadPlaylists());
   const [preferences, setPreferences] = useState<PlayerPreferences>(() => loadPreferences());
 
-  // YouTube Account OAuth state (token kept strictly in memory by youtubeAuth.ts)
+  // YouTube Account OAuth state (token kept in memory + sessionStorage by youtubeAuth.ts)
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [linkedData, setLinkedData] = useState<LinkedYouTubeRecommendations | null>(null);
@@ -165,34 +166,50 @@ export default function App() {
     });
   }, []);
 
-  const loadRecommendationsForToken = useCallback(async (token: string) => {
-    setIsLoadingLinked(true);
-    setLinkedError('');
-    try {
-      const data = await fetchLinkedYouTubeData(token);
-      setLinkedData(data);
-    } catch (err) {
-      if (err instanceof Error && err.message === 'UNAUTHORIZED') {
-        setLinkedError('Your Google session expired. Please reconnect to refresh recommendations.');
-        setLinkedData(null);
-      } else {
-        setLinkedError('Could not load YouTube account recommendations right now. Please retry.');
+  const loadRecommendationsForToken = useCallback(
+    async (token: string, options?: { forceRefresh?: boolean }) => {
+      setIsLoadingLinked(true);
+      setLinkedError('');
+      try {
+        const data = await fetchLinkedYouTubeData(token, options);
+        setLinkedData(data);
+      } catch (err) {
+        if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+          setLinkedError('Your Google session expired. Please reconnect to refresh recommendations.');
+          setLinkedData(null);
+        } else {
+          setLinkedError('Could not load YouTube account recommendations right now. Please retry.');
+        }
+      } finally {
+        setIsLoadingLinked(false);
       }
-    } finally {
-      setIsLoadingLinked(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     const unsubscribe = initYouTubeAuth(
       (user, token) => {
         setAuthUser(user);
+        setLinkedError('');
+        const cached = getCachedLinkedYouTubeData(user.uid, { allowStale: true });
+        if (cached) {
+          setLinkedData(cached);
+        }
         void loadRecommendationsForToken(token);
       },
       () => {
         setAuthUser(null);
         setLinkedData(null);
         setLinkedError('');
+      },
+      (user) => {
+        setAuthUser(user);
+        const cached = getCachedLinkedYouTubeData(user.uid, { allowStale: true });
+        if (cached) {
+          setLinkedData(cached);
+        }
+        setLinkedError('Your YouTube session needs a quick reconnect to refresh recommendations.');
       }
     );
     return unsubscribe;
@@ -204,8 +221,9 @@ export default function App() {
     try {
       const { user, accessToken } = await signInWithYouTube();
       setAuthUser(user);
+      setLinkedError('');
       showToast('YouTube account connected.');
-      await loadRecommendationsForToken(accessToken);
+      await loadRecommendationsForToken(accessToken, { forceRefresh: true });
     } catch (err) {
       console.error('YouTube sign-in failed:', err);
       const code =
@@ -243,7 +261,7 @@ export default function App() {
       void handleConnectYouTube();
       return;
     }
-    void loadRecommendationsForToken(token);
+    void loadRecommendationsForToken(token, { forceRefresh: true });
   }, [handleConnectYouTube, loadRecommendationsForToken]);
 
   // Load live non-Short YouTube recommendations for Home, category tabs, and Music & Podcasts hub
@@ -1515,258 +1533,4 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleNavigate('music')}
-                          className="text-xs font-semibold text-[#A52A2A] hover:underline"
-                        >
-                          Open Hub
-                        </button>
-                      }
-                    >
-                      {[...MUSIC_ITEMS, ...PODCAST_ITEMS].map((item) => (
-                        <article
-                          key={item.id}
-                          className="group w-[180px] sm:w-[204px] shrink-0 snap-start space-y-2"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handlePlayAudio(item)}
-                            aria-label={`Play audio ${item.title}`}
-                            className="relative aspect-square w-full overflow-hidden rounded-xl border border-black/[0.07] bg-[#F5F5F7] shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A52A2A]"
-                          >
-                            <img
-                              src={getSafeThumbnailUrl(item.coverArt || item.thumbnail)}
-                              alt={item.title}
-                              referrerPolicy="no-referrer"
-                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
-                            />
-                            <span
-                              aria-hidden="true"
-                              className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#A52A2A] text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100"
-                            >
-                              <Play className="h-4 w-4 fill-current ml-0.5" />
-                            </span>
-                          </button>
-                          <div className="min-w-0 px-0.5">
-                            <h3 className="line-clamp-1 text-sm font-semibold text-[#1D1D1F] group-hover:text-[#A52A2A] transition-colors">
-                              {item.title}
-                            </h3>
-                            <p className="truncate text-xs text-[#6E6E73]">
-                              {item.channel} · <span className="tabular-nums">{item.duration}</span>
-                            </p>
-                          </div>
-                        </article>
-                      ))}
-                    </ContentCarousel>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {activeView === 'music' && (
-            <MusicPodcastView
-              isPopupOpen={isAudioPopupOpen}
-              onSetPopupOpen={setIsAudioPopupOpen}
-              items={audioCatalog}
-              linkedAudioItems={linkedAudioItems}
-              currentTrack={audioTrack}
-              isPlaying={isAudioPlaying}
-              isMuted={isAudioMuted}
-              currentTime={audioCurrentTime}
-              duration={audioDuration}
-              bookmarks={bookmarks}
-              queue={queue}
-              preferences={preferences}
-              musicSearchQuery={musicSearchQuery}
-              musicSearchResults={musicSearchResults}
-              isMusicSearching={isMusicSearching}
-              musicSearchError={musicSearchError}
-              onMusicSearch={(query, type) => void executeMusicSearch(query, type)}
-              onClearMusicSearch={handleClearMusicSearch}
-              onClearSearchInput={() => setSearchInput('')}
-              onPlayAudio={handlePlayAudio}
-              onSeek={handleSeekAudio}
-              onTogglePlayPause={() => setIsAudioPlaying((prev) => !prev)}
-              onToggleMute={() => setIsAudioMuted((prev) => !prev)}
-              onVolumeChange={handleVolumeChange}
-              onStop={() => {
-                setIsAudioPlaying(false);
-                audioTimeRef.current = 0;
-                setAudioCurrentTime(0);
-              }}
-              onPlayPrev={() => stepAudioTrack('prev')}
-              onPlayNext={() => stepAudioTrack('next')}
-              onSwitchToVideo={handleSwitchAudioToVideo}
-              onToggleSave={handleToggleSave}
-              onAddToQueue={handleAddToQueue}
-              onUpdatePreferences={handleUpdatePreferences}
-            />
-          )}
-
-          {activeView === 'watch' && currentVideo && (
-            <WatchView
-              video={currentVideo}
-              queue={queue}
-              recommendedVideos={[...(linkedData?.recommendedVideos ?? []), ...CURATED_VIDEOS]}
-              playlists={playlists}
-              preferences={preferences}
-              isSaved={bookmarks.some((b) => b.id === currentVideo.id)}
-              onBack={() => handleNavigate('home')}
-              onPlayVideo={handlePlayVideo}
-              onSwitchToAudio={handleSwitchVideoToAudio}
-              onTimeChange={(sec) => {
-                videoTimeRef.current = sec;
-              }}
-              onPlayNext={handlePlayNext}
-              onToggleSave={handleToggleSave}
-              onAddToQueue={handleAddToQueue}
-              onAddBatchToQueue={handleAddBatchToQueue}
-              onCreatePlaylistWithVideos={handleCreatePlaylistWithVideos}
-              onReorderQueue={handleMoveQueueItem}
-              onRemoveFromQueue={handleRemoveFromQueue}
-              onAddToPlaylist={handleAddToPlaylist}
-              onCreatePlaylist={handleCreatePlaylist}
-              onUpdatePreferences={handleUpdatePreferences}
-              onOpenShortcuts={() => setIsShortcutsOpen(true)}
-              onNotify={showToast}
-            />
-          )}
-
-          {activeView === 'queue' && (
-            <QueueView
-              queue={queue}
-              onPlayVideo={handlePlayVideo}
-              onMoveItem={handleMoveQueueItem}
-              onRemoveItem={handleRemoveFromQueue}
-              onClearQueue={handleClearQueue}
-              onOpenBatchModal={() => setIsBatchModalOpen(true)}
-              onBrowse={() => handleNavigate('home')}
-              onNotify={showToast}
-            />
-          )}
-
-          {activeView === 'library' && (
-            <LibraryView
-              bookmarks={bookmarks}
-              queue={queue}
-              playlists={playlists}
-              initialTab={selectedLibraryTab}
-              initialPlaylistId={selectedPlaylistId}
-              onPlayVideo={handlePlayVideo}
-              onPlayAudio={handlePlayAudio}
-              onPlayCollection={handlePlayCollection}
-              onToggleSave={handleToggleSave}
-              onRemoveBookmarksBatch={handleRemoveBookmarksBatch}
-              onAddBookmarksBatch={handleAddBookmarksBatch}
-              onAddToQueue={handleAddToQueue}
-              onCreatePlaylist={handleCreatePlaylist}
-              onCreatePlaylistWithVideos={handleCreatePlaylistWithVideos}
-              onDeletePlaylist={handleDeletePlaylist}
-              onRemoveFromPlaylist={handleRemoveFromPlaylist}
-              onRemoveFromPlaylistBatch={handleRemoveFromPlaylistBatch}
-              onAddToPlaylist={handleAddToPlaylist}
-              onAddToPlaylistBatch={handleAddToPlaylistBatch}
-              onNotify={showToast}
-              onBrowse={() => handleNavigate('home')}
-              linkedPlaylists={linkedData?.playlists ?? []}
-              importingPlaylistId={importingPlaylistId}
-              onImportLinkedPlaylist={(pl) => void handleImportLinkedPlaylist(pl)}
-            />
-          )}
-
-          {activeView === 'history' && (
-            <HistoryView
-              history={history}
-              onPlayVideo={handlePlayVideo}
-              onRemoveItem={handleRemoveHistoryItem}
-              onClearHistory={handleClearHistory}
-              onBrowse={() => handleNavigate('home')}
-            />
-          )}
-        </main>
-
-        <footer className="border-t border-black/[0.07] bg-white/80 px-4 py-5 sm:px-6 lg:px-8">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 text-xs text-[#6E6E73]">
-            <p className="flex flex-wrap items-center gap-1.5">
-              <Heart className="h-3.5 w-3.5 fill-[#A52A2A] text-[#A52A2A]" aria-hidden="true" />
-              <span className="font-brand text-sm font-extrabold text-[#1D1D1F]">ssup</span>
-              <span>· made with love to hit play your way · © 2026 nabilaluth</span>
-            </p>
-            <PWAInstallButton variant="footer" />
-          </div>
-        </footer>
-      </div>
-
-      {hasMiniDock && audioTrack && (
-        <MiniAudioPlayer
-          track={audioTrack}
-          isPlaying={isAudioPlaying}
-          isMuted={isAudioMuted}
-          preferences={preferences}
-          currentTime={audioCurrentTime}
-          duration={audioDuration}
-          seekRequest={audioSeekRequest}
-          onProgress={handleAudioProgress}
-          onSeek={handleSeekAudio}
-          onTogglePlayPause={() => setIsAudioPlaying((prev) => !prev)}
-          onStop={() => {
-            setIsAudioPlaying(false);
-            audioTimeRef.current = 0;
-            setAudioCurrentTime(0);
-          }}
-          onToggleMute={() => setIsAudioMuted((prev) => !prev)}
-          onVolumeChange={handleVolumeChange}
-          onPrev={() => stepAudioTrack('prev')}
-          onNext={() => stepAudioTrack('next')}
-          onOpenFullAudio={() => {
-            handleNavigate('music');
-            setIsAudioPopupOpen(true);
-          }}
-          onOpenVideo={() => handleSwitchAudioToVideo(audioTrack)}
-          onClose={() => {
-            setIsAudioPopupOpen(false);
-            setIsAudioPlaying(false);
-            setAudioTrack(null);
-            audioTimeRef.current = 0;
-            setAudioCurrentTime(0);
-            setAudioDuration(0);
-          }}
-          onStateChange={setIsAudioPlaying}
-        />
-      )}
-
-      <BatchQueueModal
-        isOpen={isBatchModalOpen}
-        onClose={() => setIsBatchModalOpen(false)}
-        onAddBatchToQueue={handleAddBatchToQueue}
-        onImportedPlaylists={(imported) => {
-          for (const pl of imported) {
-            handleCreatePlaylistWithVideos(pl.title, pl.videos);
-          }
-        }}
-      />
-
-      <ConnectAccountModal
-        isOpen={isConnectModalOpen}
-        isLoading={isAuthLoading}
-        onClose={() => setIsConnectModalOpen(false)}
-        onConnect={() => void handleConnectYouTube()}
-      />
-
-      <ShortcutsModal isOpen={isShortcutsOpen} onClose={() => setIsShortcutsOpen(false)} />
-
-      <OfflineIndicator hasMiniDock={hasMiniDock} />
-
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed right-5 z-50 rounded-xl border border-black/[0.08] bg-[#1D1D1F]/95 px-4 py-2.5 text-sm font-medium text-white shadow-xl backdrop-blur-md ${
-            hasMiniDock ? 'bottom-20' : 'bottom-5'
-          }`}
-        >
-          {toast}
-        </div>
-      )}
-    </div>
-  );
-}
+                          className="text-xs font-semibold text-[#A52A
