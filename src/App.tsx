@@ -1269,6 +1269,8 @@ export default function App() {
 
           {activeView === 'music' && (
             <MusicPodcastView
+              isPopupOpen={isAudioPopupOpen}
+              onSetPopupOpen={setIsAudioPopupOpen}
               items={audioCatalog}
               linkedAudioItems={linkedAudioItems}
               currentTrack={audioTrack}
@@ -1417,15 +1419,19 @@ export default function App() {
           onVolumeChange={handleVolumeChange}
           onPrev={() => stepAudioTrack('prev')}
           onNext={() => stepAudioTrack('next')}
-          onOpenFullAudio={() => handleNavigate('music')}
+          onOpenFullAudio={() => {
+            handleNavigate('music');
+            setIsAudioPopupOpen(true);
+          }}
           onOpenVideo={() => handleSwitchAudioToVideo(audioTrack)}
           onClose={() => {
-            setIsAudioPlaying(false);
-            setAudioTrack(null);
-            audioTimeRef.current = 0;
-            setAudioCurrentTime(0);
-            setAudioDuration(0);
-          }}
+          setIsAudioPopupOpen(false);
+          setIsAudioPlaying(false);
+          setAudioTrack(null);
+          audioTimeRef.current = 0;
+          setAudioCurrentTime(0);
+          setAudioDuration(0);
+        }}
           onStateChange={setIsAudioPlaying}
         />
       )}
