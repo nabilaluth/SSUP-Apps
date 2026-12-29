@@ -23,13 +23,39 @@ const YOUTUBE_READONLY_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly
 const provider = new GoogleAuthProvider();
 provider.addScope(YOUTUBE_READONLY_SCOPE);
 
-// Token disimpan di memori + sessionStorage (bertahan saat refresh, hilang saat tab ditutup)
 const TOKEN_STORAGE_KEY = 'ssup_yt_access_token';
 const TOKEN_EXPIRY_KEY = 'ssup_yt_token_expiry';
+const LINKED_CACHE_PREFIX = 'ssup_yt_linked_cache_';
 const DEFAULT_TOKEN_TTL_MS = 58 * 60 * 1000;
+const LINKED_CACHE_TTL_MS = 20 * 60 * 1000;
 
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let inflightLinkedRequest: {
+  token: string;
+  promise: Promise<LinkedYouTubeRecommendations>;
+} | null = null;
+
+export interface LinkedYouTubePlaylist {
+  id: string;
+  title: string;
+  itemCount: number;
+  thumbnail: string;
+  description?: string;
+}
+
+export interface LinkedYouTubeRecommendations {
+  subscriptions: Array<{ channelId: string; title: string; thumbnail: string }>;
+  likedVideos: VideoItem[];
+  recommendedVideos: VideoItem[];
+  playlists: LinkedYouTubePlaylist[];
+}
+
+export interface YouTubeAuthStateCallbacks {
+  onAuthSuccess: (user: User, token: string) => void;
+  onAuthSignedOut: () => void;
+  onTokenMissing?: (user: User) => void;
+}
 
 function saveTokenToSession(token: string): void {
   cachedAccessToken = token;
@@ -46,49 +72,13 @@ function saveTokenToSession(token: string): void {
 
 function clearSessionToken(): void {
   cachedAccessToken = null;
+  inflightLinkedRequest = null;
   try {
     sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     sessionStorage.removeItem(TOKEN_EXPIRY_KEY);
   } catch {
     // Abaikan
   }
-}
-
-export function initYouTubeAuth(
-  onAuthSuccess: (user: User, token: string) => void,
-  onAuthSignedOut: () => void
-): () => void {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    const token = getInMemoryAccessToken();
-    if (user && token) {
-      onAuthSuccess(user, token);
-    } else if (!isSigningIn) {
-      if (!user) {
-        clearSessionToken();
-      }
-      onAuthSignedOut();
-    }
-  });
-}
-
-export async function signInWithYouTube(): Promise<{ user: User; accessToken: string }> {
-  isSigningIn = true;
-  try {
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Could not retrieve Google access token.');
-    }
-    saveTokenToSession(credential.accessToken);
-    return { user: result.user, accessToken: credential.accessToken };
-  } finally {
-    isSigningIn = false;
-  }
-}
-
-export async function signOutYouTube(): Promise<void> {
-  clearSessionToken();
-  await auth.signOut();
 }
 
 export function getInMemoryAccessToken(): string | null {
@@ -108,19 +98,187 @@ export function getInMemoryAccessToken(): string | null {
   return null;
 }
 
-export interface LinkedYouTubePlaylist {
-  id: string;
-  title: string;
-  itemCount: number;
-  thumbnail: string;
-  description?: string;
+export function getCachedLinkedYouTubeData(
+  uid: string,
+  options?: { allowStale?: boolean }
+): LinkedYouTubeRecommendations | null {
+  if (!uid) return null;
+  try {
+    const raw = sessionStorage.getItem(`${LINKED_CACHE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      savedAt?: number;
+      data?: LinkedYouTubeRecommendations;
+    };
+    if (!parsed?.data || typeof parsed.savedAt !== 'number') return null;
+    const isFresh = Date.now() - parsed.savedAt < LINKED_CACHE_TTL_MS;
+    if (isFresh || options?.allowStale) {
+      return parsed.data;
+    }
+  } catch {
+    // Abaikan cache rusak
+  }
+  return null;
 }
 
-export interface LinkedYouTubeRecommendations {
-  subscriptions: Array<{ channelId: string; title: string; thumbnail: string }>;
-  likedVideos: VideoItem[];
-  recommendedVideos: VideoItem[];
-  playlists: LinkedYouTubePlaylist[];
+export function saveCachedLinkedYouTubeData(
+  uid: string,
+  data: LinkedYouTubeRecommendations
+): void {
+  if (!uid) return;
+  try {
+    sessionStorage.setItem(
+      `${LINKED_CACHE_PREFIX}${uid}`,
+      JSON.stringify({ savedAt: Date.now(), data })
+    );
+  } catch {
+    // Abaikan jika penuh / diblokir
+  }
+}
+
+export function clearCachedLinkedYouTubeData(uid?: string): void {
+  try {
+    if (uid) {
+      sessionStorage.removeItem(`${LINKED_CACHE_PREFIX}${uid}`);
+      return;
+    }
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(LINKED_CACHE_PREFIX)) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Abaikan
+  }
+}
+
+export async function trySilentYouTubeTokenRefresh(
+  loginHint?: string
+): Promise<string | null> {
+  const clientId = import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID as string | undefined;
+  if (!clientId || typeof window === 'undefined') return null;
+
+  const gis = (
+    window as unknown as {
+      google?: {
+        accounts?: {
+          oauth2?: {
+            initTokenClient: (cfg: {
+              client_id: string;
+              scope: string;
+              prompt?: string;
+              login_hint?: string;
+              callback: (resp: {
+                access_token?: string;
+                error?: string;
+              }) => void;
+            }) => { requestAccessToken: (opts?: { prompt?: string }) => void };
+          };
+        };
+      };
+    }
+  ).google?.accounts?.oauth2;
+
+  if (!gis?.initTokenClient) return null;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const timeout = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, 5000);
+
+    try {
+      const client = gis.initTokenClient({
+        client_id: clientId,
+        scope: YOUTUBE_READONLY_SCOPE,
+        prompt: '',
+        login_hint: loginHint,
+        callback: (resp) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeout);
+          if (resp.access_token) {
+            saveTokenToSession(resp.access_token);
+            resolve(resp.access_token);
+          } else {
+            resolve(null);
+          }
+        },
+      });
+      client.requestAccessToken({ prompt: 'none' });
+    } catch {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(timeout);
+        resolve(null);
+      }
+    }
+  });
+}
+
+export function initYouTubeAuth(
+  onAuthSuccess: (user: User, token: string) => void,
+  onAuthSignedOut: () => void,
+  onTokenMissing?: (user: User) => void
+): () => void {
+  let generation = 0;
+
+  return onAuthStateChanged(auth, (user: User | null) => {
+    generation += 1;
+    const currentGen = generation;
+
+    if (!user) {
+      clearSessionToken();
+      onAuthSignedOut();
+      return;
+    }
+
+    const existingToken = getInMemoryAccessToken();
+    if (existingToken) {
+      onAuthSuccess(user, existingToken);
+      return;
+    }
+
+    if (isSigningIn) return;
+
+    void (async () => {
+      const silentToken = await trySilentYouTubeTokenRefresh(user.email ?? undefined);
+      if (currentGen !== generation) return;
+      if (silentToken) {
+        onAuthSuccess(user, silentToken);
+      } else if (onTokenMissing) {
+        onTokenMissing(user);
+      } else {
+        onAuthSignedOut();
+      }
+    })();
+  });
+}
+
+export async function signInWithYouTube(): Promise<{ user: User; accessToken: string }> {
+  isSigningIn = true;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Could not retrieve Google access token.');
+    }
+    saveTokenToSession(credential.accessToken);
+    return { user: result.user, accessToken: credential.accessToken };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function signOutYouTube(): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  clearSessionToken();
+  clearCachedLinkedYouTubeData(uid);
+  await auth.signOut();
 }
 
 interface YtVideoApiItem {
@@ -172,7 +330,6 @@ function mapApiVideo(item: YtVideoApiItem): VideoItem | null {
   const durationSeconds = parseIsoDurationSeconds(isoDuration);
   const duration = durationSeconds > 0 ? formatDuration(durationSeconds) : 'HD';
 
-  // Strictly block Shorts
   if (isShortVideo({ title, duration, durationSeconds })) {
     return null;
   }
@@ -225,13 +382,9 @@ function mapApiVideo(item: YtVideoApiItem): VideoItem | null {
   };
 }
 
-/**
- * Fetches live subscriptions, liked videos, and personalized long-form recommendations
- * from the signed-in user's YouTube account via YouTube Data API v3.
- * All Shorts are strictly filtered out.
- */
-export async function fetchLinkedYouTubeData(
-  accessToken: string
+async function fetchLinkedYouTubeDataUncached(
+  accessToken: string,
+  options?: { skipChannelSearch?: boolean }
 ): Promise<LinkedYouTubeRecommendations> {
   const headers = { Authorization: `Bearer ${accessToken}` };
 
@@ -309,10 +462,9 @@ export async function fetchLinkedYouTubeData(
     }
   }
 
-  // Pull recent long-form uploads from up to 6 top subscribed channels for a richer personalized Home feed
   const recommendedVideos: VideoItem[] = [];
   const seenIds = new Set(likedVideos.map((v) => v.id));
-  const topChannels = subscriptions.slice(0, 6);
+  const topChannels = options?.skipChannelSearch ? [] : subscriptions.slice(0, 3);
 
   if (topChannels.length > 0) {
     const channelUploads = await Promise.allSettled(
@@ -366,13 +518,36 @@ export async function fetchLinkedYouTubeData(
     }
   }
 
-  return { subscriptions, likedVideos, recommendedVideos, playlists };
+  const data = { subscriptions, likedVideos, recommendedVideos, playlists };
+  if (auth.currentUser?.uid) {
+    saveCachedLinkedYouTubeData(auth.currentUser.uid, data);
+  }
+  return data;
 }
 
-/**
- * Fetches full-length items from one of the signed-in user's YouTube / YouTube Music playlists
- * so it can be imported into a local folder in LibraryView and played in Audio Mode.
- */
+export async function fetchLinkedYouTubeData(
+  accessToken: string,
+  options?: { forceRefresh?: boolean; skipChannelSearch?: boolean }
+): Promise<LinkedYouTubeRecommendations> {
+  const uid = auth.currentUser?.uid;
+  if (!options?.forceRefresh && uid) {
+    const cached = getCachedLinkedYouTubeData(uid);
+    if (cached) return cached;
+  }
+
+  if (inflightLinkedRequest && inflightLinkedRequest.token === accessToken) {
+    return inflightLinkedRequest.promise;
+  }
+
+  const promise = fetchLinkedYouTubeDataUncached(accessToken, options).finally(() => {
+    if (inflightLinkedRequest?.promise === promise) {
+      inflightLinkedRequest = null;
+    }
+  });
+  inflightLinkedRequest = { token: accessToken, promise };
+  return promise;
+}
+
 export async function fetchLinkedPlaylistVideos(
   accessToken: string,
   playlistId: string
